@@ -225,7 +225,11 @@ function buildSkyline(
   let x = -rand(0, 12);
   while (x < w + 8) {
     const bw = rand(wMin, wMax);
-    const bh = (horizonY - 4) * rand(hMin, hMax);
+    // Subtle downtown vista dip around the central arcology corridor so foreground
+    // towers frame the distant ziggurat instead of walling off its lower tiers.
+    const distFromVista = Math.abs((x + bw * 0.5) / Math.max(1, w) - 0.49);
+    const vistaFactor = depth > 0 && distFromVista < 0.16 ? 0.68 + (distFromVista / 0.16) * 0.32 : 1;
+    const bh = (horizonY - 4) * rand(hMin, hMax) * vistaFactor;
     const top = horizonY - bh;
 
     // body (near buildings get a faint cool edge highlight on one side)
@@ -333,6 +337,16 @@ function mountScene(canvas: HTMLCanvasElement, ctx?: AppContext): () => void {
   let t = 0; // scene clock, seconds
 
   let layers: SkylineLayer[] = [];
+  let arcologyLayer: {
+    canvas: HTMLCanvasElement;
+    ax: number;
+    topY: number;
+    archH: number;
+    baseW: number;
+    beacons: Array<{ x: number; y: number; phase: number }>;
+    shimmer: Array<{ x: number; y: number; w: number; h: number; warm: boolean; phase: number; speed: number }>;
+    ledges: Array<{ y: number; x0: number; x1: number; ridgeX: number }>;
+  } | null = null;
   let drops: Drop[] = [];
   let stars: Star[] = [];
   let spinners: Spinner[] = [];
@@ -437,6 +451,7 @@ function mountScene(canvas: HTMLCanvasElement, ctx?: AppContext): () => void {
       buildSkyline(w, horizonY, dpr, 1, horizonY),
       buildSkyline(w, horizonY, dpr, 2, horizonY)
     ];
+    arcologyLayer = buildArcology(w, horizonY, dpr);
     searchBase = w * rand(0.2, 0.8);
 
     // rain: density scales with area, split across three depth layers
@@ -579,58 +594,354 @@ function mountScene(canvas: HTMLCanvasElement, ctx?: AppContext): () => void {
     }
   }
 
-  /** Distant towering dystopian megastructure pyramid (arcology) in the haze. */
-  function drawArcology(): void {
-    const baseW = Math.min(w * 0.42, 220);
-    const topW = baseW * 0.24;
-    const archH = horizonY * 0.76;
-    const ax = w * 0.34;
-    const topY = horizonY - archH;
+  /**
+   * Pre-render the monumental 3-tier stepped arcology ziggurat onto an offscreen
+   * HiDPI canvas: dual-faceted 3D shading (deep shadow west flank + rim-lit east
+   * face), sloped structural buttresses, terraced setback ledges, recessed light
+   * trenches, golden penthouse crown and dense micro-window galleries.
+   */
+  function buildArcology(cw: number, hy: number, dpr: number) {
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(cw * dpr));
+    canvas.height = Math.max(1, Math.round(hy * dpr));
+    const ag = canvas.getContext('2d');
+    const ax = cw * 0.49;
+    const archH = hy * 0.82;
+    const baseW = Math.min(cw * 0.58, Math.max(190, hy * 1.72));
+    const topY = hy - archH;
+    const beacons: Array<{ x: number; y: number; phase: number }> = [];
+    const shimmer: Array<{ x: number; y: number; w: number; h: number; warm: boolean; phase: number; speed: number }> = [];
+    const ledges: Array<{ y: number; x0: number; x1: number; ridgeX: number }> = [];
 
-    g!.save();
-    // Dark sloped megastructure silhouette
-    const body = g!.createLinearGradient(ax, topY, ax, horizonY);
-    body.addColorStop(0, ultraCity ? 'rgba(24, 8, 46, 0.92)' : 'rgba(8, 12, 28, 0.92)');
-    body.addColorStop(1, ultraCity ? 'rgba(14, 4, 28, 0.98)' : 'rgba(4, 7, 16, 0.98)');
-    g!.fillStyle = body;
-    g!.beginPath();
-    g!.moveTo(ax - baseW / 2, horizonY);
-    g!.lineTo(ax - topW / 2, topY);
-    g!.lineTo(ax + topW / 2, topY);
-    g!.lineTo(ax + baseW / 2, horizonY);
-    g!.closePath();
-    g!.fill();
+    if (!ag || cw < 40 || hy < 40) {
+      return { canvas, ax, topY, archH, baseW, beacons, shimmer, ledges };
+    }
+    ag.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    // Glowing diagonal structural edge lights + horizontal tier bands
-    const bass = reactiveBass();
-    g!.globalCompositeOperation = 'lighter';
-    g!.strokeStyle = withAlpha(accent, 0.24 + bass * 0.22);
-    g!.lineWidth = 1.1;
-    g!.beginPath();
-    g!.moveTo(ax - baseW / 2, horizonY);
-    g!.lineTo(ax - topW / 2, topY);
-    g!.lineTo(ax + topW / 2, topY);
-    g!.lineTo(ax + baseW / 2, horizonY);
-    g!.stroke();
+    // Deterministic PRNG so the architectural facade stays crisp and rock-steady.
+    let seed = 7019;
+    const rng = (): number => {
+      seed = (seed * 16807) % 2147483647;
+      return (seed - 1) / 2147483646;
+    };
 
-    // Tier light strips across the facade
-    g!.strokeStyle = withAlpha(accent2, 0.14 + bass * 0.18);
-    g!.lineWidth = 0.9;
-    for (let k = 1; k <= 5; k++) {
-      const f = k / 6;
-      const ly = topY + archH * f;
-      const halfSpan = (topW + (baseW - topW) * f) * 0.44;
-      g!.beginPath();
-      g!.moveTo(ax - halfSpan, ly);
-      g!.lineTo(ax + halfSpan, ly);
-      g!.stroke();
+    // 3 stepped ziggurat tiers from crown (f=0) down to horizon (f=1).
+    const tiers = [
+      { f0: 0.0, f1: 0.15, w0: 0.115, w1: 0.155 }, // penthouse crown citadel
+      { f0: 0.15, f1: 0.46, w0: 0.19, w1: 0.305 }, // upper stepped ziggurat
+      { f0: 0.46, f1: 1.0, w0: 0.348, w1: 0.5 } // monumental base flanks
+    ] as const;
+
+    // 3D corner ridge sits left-of-center so the right grand face catches the
+    // warm retro sun / cool moon glow while the left flank falls into deep shadow.
+    const ridgeFrac = -0.28;
+    const tierX = (hw: number) => ({
+      left: ax - hw,
+      ridge: ax + hw * ridgeFrac,
+      right: ax + hw
+    });
+
+    // Subtle stepped parapet crown cap above f=0
+    const capW = baseW * 0.085;
+    const capH = Math.max(4, archH * 0.045);
+    ag.fillStyle = ultraCity ? '#0b0518' : '#060a18';
+    ag.fillRect(ax - capW, topY - capH, capW * 2, capH + 1);
+    // Crown spire antennas
+    const spireH = Math.max(8, archH * 0.085);
+    ag.strokeStyle = ultraCity ? 'rgba(210, 150, 255, 0.45)' : 'rgba(130, 195, 255, 0.42)';
+    ag.lineWidth = 1;
+    for (const sx of [ax - capW * 0.65, ax + capW * 0.65]) {
+      ag.beginPath();
+      ag.moveTo(sx, topY - capH);
+      ag.lineTo(sx, topY - capH - spireH);
+      ag.stroke();
+      beacons.push({ x: sx, y: topY - capH - spireH - 0.5, phase: rng() * TAU });
     }
 
-    // Twin crown beacons
-    const pulse = 0.4 + 0.6 * (0.5 + 0.5 * Math.sin(t * 2.1));
-    g!.fillStyle = withAlpha('#ff3b6b', pulse);
-    g!.fillRect(ax - topW / 2 - 1, topY - 3, 2, 2);
-    g!.fillRect(ax + topW / 2 - 1, topY - 3, 2, 2);
+    // Draw each stepped tier from top to bottom
+    for (let ti = 0; ti < tiers.length; ti++) {
+      const tier = tiers[ti];
+      const y0 = topY + tier.f0 * archH;
+      const y1 = topY + tier.f1 * archH;
+      const hw0 = baseW * tier.w0;
+      const hw1 = baseW * tier.w1;
+      const p0 = tierX(hw0);
+      const p1 = tierX(hw1);
+
+      ledges.push({ y: y0, x0: p0.left, x1: p0.right, ridgeX: p0.ridge });
+
+      // Shoulder aviation beacons on the stepped setbacks
+      if (ti > 0) {
+        beacons.push({ x: p0.left + 1.5, y: y0 - 1.5, phase: rng() * TAU });
+        beacons.push({ x: p0.right - 1.5, y: y0 - 1.5, phase: rng() * TAU });
+      }
+
+      // 1) Left shadowed facet (deep obsidian monolith)
+      const leftGrad = ag.createLinearGradient(p0.left, y0, p1.ridge, y1);
+      if (ultraCity) {
+        leftGrad.addColorStop(0, '#090313');
+        leftGrad.addColorStop(1, '#04010a');
+      } else {
+        leftGrad.addColorStop(0, '#040814');
+        leftGrad.addColorStop(1, '#02040a');
+      }
+      ag.fillStyle = leftGrad;
+      ag.beginPath();
+      ag.moveTo(p0.left, y0);
+      ag.lineTo(p0.ridge, y0);
+      ag.lineTo(p1.ridge, y1);
+      ag.lineTo(p1.left, y1);
+      ag.closePath();
+      ag.fill();
+
+      // 2) Right grand sloped facet (dark architectural obsidian with subtle warm/cool grazing light)
+      const rightGrad = ag.createLinearGradient(p0.ridge, y0, p1.right, y1);
+      if (ultraCity) {
+        rightGrad.addColorStop(0, '#140824');
+        rightGrad.addColorStop(0.55, '#0c0519');
+        rightGrad.addColorStop(1, '#06020e');
+      } else {
+        rightGrad.addColorStop(0, '#0b1328');
+        rightGrad.addColorStop(0.6, '#070c1b');
+        rightGrad.addColorStop(1, '#03060f');
+      }
+      ag.fillStyle = rightGrad;
+      ag.beginPath();
+      ag.moveTo(p0.ridge, y0);
+      ag.lineTo(p0.right, y0);
+      ag.lineTo(p1.right, y1);
+      ag.lineTo(p1.ridge, y1);
+      ag.closePath();
+      ag.fill();
+
+      // 3) Sloped architectural buttress ribs converging upward along both faces
+      const ribsLeft = ti === 0 ? 2 : 3;
+      const ribsRight = ti === 0 ? 4 : 6;
+      ag.lineWidth = 1;
+      for (let i = 1; i < ribsLeft; i++) {
+        const u = i / ribsLeft;
+        ag.strokeStyle = ultraCity ? 'rgba(95, 55, 145, 0.24)' : 'rgba(70, 120, 180, 0.22)';
+        ag.beginPath();
+        ag.moveTo(p0.left + (p0.ridge - p0.left) * u, y0);
+        ag.lineTo(p1.left + (p1.ridge - p1.left) * u, y1);
+        ag.stroke();
+      }
+      for (let i = 1; i < ribsRight; i++) {
+        const u = i / ribsRight;
+        const xTop = p0.ridge + (p0.right - p0.ridge) * u;
+        const xBot = p1.ridge + (p1.right - p1.ridge) * u;
+        // Recessed dark structural trench
+        ag.strokeStyle = 'rgba(0, 0, 0, 0.62)';
+        ag.lineWidth = 2.2;
+        ag.beginPath();
+        ag.moveTo(xTop, y0);
+        ag.lineTo(xBot, y1);
+        ag.stroke();
+        // Warm amber-gold architectural edge highlight (stronger on the two grand flanking ribs)
+        const majorRib = i === 1 || i === ribsRight - 1;
+        ag.strokeStyle = majorRib
+          ? ultraCity
+            ? 'rgba(255, 186, 112, 0.34)'
+            : 'rgba(255, 202, 128, 0.28)'
+          : ultraCity
+            ? 'rgba(255, 175, 110, 0.18)'
+            : 'rgba(255, 198, 125, 0.15)';
+        ag.lineWidth = majorRib ? 1.05 : 0.8;
+        ag.beginPath();
+        ag.moveTo(xTop + 1.2, y0);
+        ag.lineTo(xBot + 1.2, y1);
+        ag.stroke();
+      }
+
+      // 4) Dense horizontal architectural micro-window galleries inside the sloped faces
+      const rowStep = ti === 0 ? 3.5 : 4.2;
+      const winH = ti === 0 ? 1.5 : 1.7;
+      for (let y = y0 + 3; y < y1 - 2; y += rowStep) {
+        const frac = (y - y0) / Math.max(1, y1 - y0);
+        const curHw = hw0 + (hw1 - hw0) * frac;
+        const cur = tierX(curHw);
+
+        // Recessed dark architectural floor-plate groove
+        ag.fillStyle = 'rgba(0, 0, 0, 0.42)';
+        ag.fillRect(cur.left + 1, y - 1, cur.right - cur.left - 2, 1);
+
+        // Executive penthouse glowing warm-amber band right under the crown
+        const isPenthouseBand = ti === 0 && frac > 0.22 && frac < 0.52;
+        // Occasional continuous warm gallery strip on upper tier
+        const isGalleryStrip = ti === 1 && frac > 0.08 && frac < 0.22;
+
+        // Left shadowed face: cooler dimmer micro-windows
+        for (let wx = cur.left + 3; wx < cur.ridge - 3; wx += 4) {
+          const density = isPenthouseBand ? 0.62 : ti === 0 ? 0.42 : ti === 1 ? 0.28 : 0.18;
+          if (rng() > density) continue;
+          const warm = isPenthouseBand ? rng() < 0.78 : rng() < 0.48;
+          const alpha = (isPenthouseBand ? 0.55 : 0.28) * (0.55 + rng() * 0.45);
+          ag.fillStyle = warm
+            ? `rgba(255, 182, 92, ${alpha.toFixed(2)})`
+            : `rgba(110, 215, 255, ${alpha.toFixed(2)})`;
+          ag.fillRect(wx, y, 2, winH);
+        }
+
+        // Right grand face: warm golden-amber + cool cyan illuminated bays
+        for (let wx = cur.ridge + 3; wx < cur.right - 3; wx += 3.8) {
+          const density = isPenthouseBand ? 0.82 : isGalleryStrip ? 0.65 : ti === 0 ? 0.55 : ti === 1 ? 0.4 : 0.26;
+          if (rng() > density) continue;
+          const warm = isPenthouseBand || isGalleryStrip ? rng() < 0.85 : rng() < 0.68;
+          const alpha = (isPenthouseBand ? 0.82 : isGalleryStrip ? 0.58 : 0.44) * (0.5 + rng() * 0.5);
+          const ww = isPenthouseBand ? 2.6 : 2.1;
+          ag.fillStyle = warm
+            ? `rgba(255, 194, 102, ${alpha.toFixed(2)})`
+            : `rgba(120, 232, 255, ${alpha.toFixed(2)})`;
+          ag.fillRect(wx, y, ww, winH);
+
+          // Collect a few upper-facade windows for live gentle shimmer
+          if (ti < 2 && shimmer.length < 18 && rng() < 0.05) {
+            shimmer.push({
+              x: wx,
+              y,
+              w: ww,
+              h: winH,
+              warm,
+              phase: rng() * TAU,
+              speed: 0.7 + rng() * 1.4
+            });
+          }
+        }
+      }
+
+      // 5) Crisp 3D ridge bevel & sunlit/moonlit right slope rim (replaces flat wireframe!)
+      // Central 3D corner ridge highlight
+      ag.strokeStyle = ultraCity ? 'rgba(255, 150, 210, 0.22)' : 'rgba(140, 210, 255, 0.2)';
+      ag.lineWidth = 1;
+      ag.beginPath();
+      ag.moveTo(p0.ridge, y0);
+      ag.lineTo(p1.ridge, y1);
+      ag.stroke();
+
+      // Sun/moon-kissed right sloped outer bevel (warm gold-rose in ULTRA, pale ice-gold in Noir)
+      ag.strokeStyle = ultraCity ? 'rgba(255, 162, 118, 0.52)' : 'rgba(185, 224, 255, 0.36)';
+      ag.lineWidth = 1.2;
+      ag.beginPath();
+      ag.moveTo(p0.right, y0);
+      ag.lineTo(p1.right, y1);
+      ag.stroke();
+
+      // Whisper-subtle cool shadow rim on far left edge so it separates from deep night sky
+      ag.strokeStyle = ultraCity ? 'rgba(125, 70, 200, 0.32)' : 'rgba(60, 125, 195, 0.22)';
+      ag.lineWidth = 0.9;
+      ag.beginPath();
+      ag.moveTo(p0.left, y0);
+      ag.lineTo(p1.left, y1);
+      ag.stroke();
+
+      // Lit stepped horizontal terrace parapet (warm amber glow on right, cool neon accent on left)
+      ag.fillStyle = ultraCity ? 'rgba(255, 188, 112, 0.62)' : 'rgba(255, 200, 122, 0.48)';
+      ag.fillRect(p0.ridge, y0, p0.right - p0.ridge, 1.5);
+      ag.fillStyle = ultraCity ? 'rgba(175, 110, 255, 0.38)' : 'rgba(95, 200, 255, 0.34)';
+      ag.fillRect(p0.left, y0, p0.ridge - p0.left, 1.2);
+    }
+
+    return { canvas, ax, topY, archH, baseW, beacons, shimmer, ledges };
+  }
+
+  /** Draw the monumental stepped arcology ziggurat + smog backlight + live beacons. */
+  function drawArcology(): void {
+    const arc = arcologyLayer;
+    if (!arc || w < 40 || horizonY < 40) return;
+
+    const bass = reducedMotion ? 0 : reactiveBass();
+    const { ax, topY, archH, baseW } = arc;
+
+    g!.save();
+
+    // 1) Warm atmospheric smog backlight halo behind the ziggurat so the dark
+    // obsidian stepped silhouette pops cleanly with cinematic depth against the sky.
+    const haloR = Math.max(baseW * 0.85, archH * 0.95);
+    const halo = g!.createRadialGradient(
+      ax + baseW * 0.1,
+      topY + archH * 0.48,
+      baseW * 0.08,
+      ax,
+      topY + archH * 0.55,
+      haloR
+    );
+    if (ultraCity) {
+      halo.addColorStop(0, `rgba(255, 130, 88, ${(0.18 + bass * 0.1).toFixed(3)})`);
+      halo.addColorStop(0.45, `rgba(195, 48, 175, ${(0.12 + bass * 0.08).toFixed(3)})`);
+      halo.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    } else {
+      halo.addColorStop(0, `rgba(255, 165, 82, ${(0.11 + bass * 0.08).toFixed(3)})`);
+      halo.addColorStop(0.45, withAlpha(accent, 0.07 + bass * 0.05));
+      halo.addColorStop(1, 'rgba(0, 0, 0, 0)');
+    }
+    g!.fillStyle = halo;
+    g!.fillRect(ax - haloR, Math.max(0, topY - haloR * 0.35), haloR * 2, horizonY);
+
+    // 2) Stamp the pre-rendered HiDPI 3D stepped ziggurat monolith
+    g!.drawImage(arc.canvas, 0, 0, w, horizonY);
+
+    // 3) Subtle live architectural uplight beams + bass-reactive terrace glow
+    g!.globalCompositeOperation = 'lighter';
+    const beamAlpha = 0.045 + bass * 0.055;
+    for (const dir of [-1, 1]) {
+      const bx = ax + dir * baseW * 0.24;
+      const beam = g!.createLinearGradient(bx, horizonY, bx - dir * baseW * 0.14, topY + archH * 0.08);
+      beam.addColorStop(0, ultraCity ? `rgba(255, 150, 90, ${beamAlpha.toFixed(3)})` : withAlpha(accent, beamAlpha));
+      beam.addColorStop(1, 'rgba(255, 150, 90, 0)');
+      g!.fillStyle = beam;
+      g!.beginPath();
+      g!.moveTo(bx - 6, horizonY);
+      g!.lineTo(bx + 6, horizonY);
+      g!.lineTo(bx - dir * baseW * 0.1 + 14, topY + archH * 0.08);
+      g!.lineTo(bx - dir * baseW * 0.18 - 6, topY + archH * 0.08);
+      g!.closePath();
+      g!.fill();
+    }
+
+    // Bass-reactive penthouse & terrace rim shimmer
+    if (bass > 0.04) {
+      for (const ledge of arc.ledges) {
+        g!.fillStyle = `rgba(255, 190, 108, ${(bass * 0.35).toFixed(3)})`;
+        g!.fillRect(ledge.ridgeX, ledge.y - 0.5, ledge.x1 - ledge.ridgeX, 1.8);
+      }
+    }
+
+    // Gentle executive window shimmer
+    for (const sw of arc.shimmer) {
+      const pulse = 0.35 + 0.65 * (0.5 + 0.5 * Math.sin(t * sw.speed + sw.phase));
+      g!.fillStyle = sw.warm
+        ? `rgba(255, 212, 128, ${(0.55 * pulse).toFixed(2)})`
+        : `rgba(140, 240, 255, ${(0.5 * pulse).toFixed(2)})`;
+      g!.fillRect(sw.x, sw.y, sw.w, sw.h);
+    }
+
+    // 4) Pulsing crimson aviation beacons on crown spires & stepped shoulders
+    for (const b of arc.beacons) {
+      const a = 0.3 + 0.7 * (0.5 + 0.5 * Math.sin(t * 1.9 + b.phase));
+      g!.shadowColor = `rgba(255, 58, 96, ${a.toFixed(2)})`;
+      g!.shadowBlur = 6;
+      g!.fillStyle = `rgba(255, 78, 112, ${a.toFixed(2)})`;
+      g!.beginPath();
+      g!.arc(b.x, b.y, 1.4, 0, TAU);
+      g!.fill();
+    }
+    g!.shadowBlur = 0;
+
+    // 5) Distant atmospheric depth haze wrapping the base of the megastructure so
+    // it sits authentically far behind the foreground skyscrapers.
+    g!.globalCompositeOperation = 'source-over';
+    const hazeTop = topY + archH * 0.52;
+    const haze = g!.createLinearGradient(0, hazeTop, 0, horizonY);
+    if (ultraCity) {
+      haze.addColorStop(0, 'rgba(58, 12, 86, 0)');
+      haze.addColorStop(1, 'rgba(92, 18, 96, 0.36)');
+    } else {
+      haze.addColorStop(0, 'rgba(14, 24, 52, 0)');
+      haze.addColorStop(1, 'rgba(18, 30, 62, 0.38)');
+    }
+    g!.fillStyle = haze;
+    g!.fillRect(ax - baseW * 0.55, hazeTop, baseW * 1.1, horizonY - hazeTop);
+
     g!.restore();
   }
 

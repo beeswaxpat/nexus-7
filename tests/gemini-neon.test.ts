@@ -1,4 +1,5 @@
 import { describe, it, expect, vi } from 'vitest';
+import pkg from '../package.json';
 import { evaluateAlerts } from '../src/renderer/core/alerts';
 import { normalizeTheme, THEMES } from '../src/renderer/core/theme';
 import { audioBus, resetAudioBus } from '../src/renderer/core/audio-bus';
@@ -213,7 +214,7 @@ describe('v0.2.1 titlebar boot sync and settings About', () => {
 
     openSettings(ctx);
     const backdrop = document.querySelector('.nx-set-backdrop');
-    expect(backdrop?.textContent).toContain('NEXUS-7 v0.2.1');
+    expect(backdrop?.textContent).toContain(`NEXUS-7 v${pkg.version}`);
     const buttons = Array.from(document.querySelectorAll<HTMLButtonElement>('.nx-set-btn'));
     const updatesBtn = buttons.find((b) => b.textContent === 'Check for updates');
     expect(updatesBtn).toBeDefined();

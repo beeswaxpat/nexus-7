@@ -16,7 +16,7 @@ NEXUS-7 is a standalone Windows desktop dashboard for people who keep a market s
 
 Grab the latest portable Windows 64-bit build from the [Releases page](https://github.com/beeswaxpat/nexus-7/releases/latest):
 
-- **[Download NEXUS-7-0.2.1.exe](https://github.com/beeswaxpat/nexus-7/releases/download/v0.2.1/NEXUS-7-0.2.1.exe)** (portable exe, ~99 MB, no installer, no admin prompt)
+- **[Download NEXUS-7-0.2.2.exe](https://github.com/beeswaxpat/nexus-7/releases/download/v0.2.2/NEXUS-7-0.2.2.exe)** (portable exe, ~99 MB, no installer, no admin prompt)
 
 Double-click to run. Settings persist in `%APPDATA%\NEXUS-7`. Because the build is unsigned, Windows SmartScreen warns once on first launch: click **More info** and then **Run anyway**.
 

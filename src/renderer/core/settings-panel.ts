@@ -46,7 +46,7 @@ let closeOpenSettings: (() => void) | null = null;
 
 /** Build-injected version from package.json (Vite / Vitest define). */
 declare const __APP_VERSION__: string | undefined;
-const APP_VERSION = typeof __APP_VERSION__ === 'string' && __APP_VERSION__ ? __APP_VERSION__ : '0.2.1';
+const APP_VERSION = typeof __APP_VERSION__ === 'string' && __APP_VERSION__ ? __APP_VERSION__ : '0.2.2';
 
 /** Maintainer credit and release page shown in the About section. */
 const GH_HANDLE = 'beeswaxpat';
