@@ -4,6 +4,10 @@
   "description": "NEXUS-7: cyberpunk crypto and stock dashboard (Electron + Vite + TypeScript).",
   "private": true,
   "author": "beeswaxpat",
+  "contributors": [
+    "beeswaxpat",
+    "Gemini Neon (Google Antigravity)"
+  ],
   "license": "MIT",
   "homepage": "https://github.com/beeswaxpat/nexus-7#readme",
   "repository": {

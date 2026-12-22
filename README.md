@@ -145,6 +145,11 @@ All public APIs, no keys required:
 - Coinbase (live BTC price)
 - RSS feeds (news and economy), plus Nightride FM and SomaFM (radio)
 
+## Contributors
+
+- **[beeswaxpat](https://github.com/beeswaxpat)** creator and maintainer
+- **Gemini Neon** (Google Antigravity) v0.2.0 overhaul, Globe Singularity, live stream resolver, FFT Jukebox, multi-asset chart, Command Palette, price alerts and hardening
+
 ## Contributing
 
 Contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) to get started.
