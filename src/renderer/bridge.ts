@@ -125,19 +125,28 @@ function spcxMockActive(): boolean {
   return Number.isFinite(ipo) && Date.now() >= ipo;
 }
 
+function cleanDemoMode(): boolean {
+  try {
+    return typeof location !== 'undefined' && new URLSearchParams(location.search).get('demo') === 'clean';
+  } catch {
+    return false;
+  }
+}
+
 function wiggle(base: number, pct: number): number {
   return base * (1 + (Math.random() * 2 - 1) * pct);
 }
 
 function mockCrypto(): AssetQuote[] {
+  const calm = cleanDemoMode();
   return MOCK_CRYPTO.map(([key, symbol, name, price, cap]) => ({
     key,
     symbol,
     name,
     kind: 'crypto' as const,
-    price: Number(wiggle(price, 0.01).toFixed(price >= 1 ? 2 : 6)),
-    change24h: Number((Math.random() * 24 - 8).toFixed(2)),
-    change7d: Number((Math.random() * 40 - 15).toFixed(2)),
+    price: Number(wiggle(price, 0.008).toFixed(price >= 1 ? 2 : 6)),
+    change24h: Number((calm ? Math.random() * 5.2 - 1.8 : Math.random() * 24 - 8).toFixed(2)),
+    change7d: Number((calm ? Math.random() * 9.5 - 3.2 : Math.random() * 40 - 15).toFixed(2)),
     marketCap: Math.round(cap),
     source: 'coingecko',
     stale: false,
@@ -324,20 +333,22 @@ function createBrowserMock(): Bridge {
   // coingecko:cardano falls through to extraQuotes() for a synthetic price.
   // Electron uses real persisted settings (unchanged).
   const base = defaultSettings();
-  let settings: Settings = {
-    ...base,
-    friendAssets: [...base.friendAssets, 'yahoo:STRC', 'yahoo:STRK', 'yahoo:STRF'],
-    ownerAssets: [...base.ownerAssets, 'coingecko:cardano'],
-    holdings: {
-      'yahoo:STRK': 119.4004,
-      'yahoo:STRF': 32.2326,
-      'yahoo:STRC': 110.3059,
-      'coingecko:solana': 12,
-      'coingecko:cardano': 2500,
-      'coingecko:ethereum': 1.5,
-      'coingecko:plasma': 4000
-    }
-  };
+  let settings: Settings = cleanDemoMode()
+    ? { ...base, activeRightTab: 'jukebox' }
+    : {
+        ...base,
+        friendAssets: [...base.friendAssets, 'yahoo:STRC', 'yahoo:STRK', 'yahoo:STRF'],
+        ownerAssets: [...base.ownerAssets, 'coingecko:cardano'],
+        holdings: {
+          'yahoo:STRK': 119.4004,
+          'yahoo:STRF': 32.2326,
+          'yahoo:STRC': 110.3059,
+          'coingecko:solana': 12,
+          'coingecko:cardano': 2500,
+          'coingecko:ethereum': 1.5,
+          'coingecko:plasma': 4000
+        }
+      };
 
   // typed registries of push subscribers
   const subs = {
@@ -429,7 +440,8 @@ function createBrowserMock(): Bridge {
       if ((wantKind === 'stock') !== isYahoo) continue;
       const known =
         MOCK_CRYPTO.some(([k]) => k.toLowerCase() === lower) ||
-        MOCK_STOCKS.some(([k]) => k.toLowerCase() === lower);
+        MOCK_STOCKS.some(([k]) => k.toLowerCase() === lower) ||
+        (spcxMockActive() && lower === `yahoo:${SPCX_IPO.symbol.toLowerCase()}`);
       if (known) continue;
       const rawId = trimmed.includes(':') ? trimmed.slice(trimmed.indexOf(':') + 1) : trimmed;
       const canonicalKey = isYahoo ? `yahoo:${rawId.toUpperCase()}` : lower;

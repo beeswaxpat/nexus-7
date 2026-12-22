@@ -1,93 +1,117 @@
 # NEXUS-7
 
-> A crypto and stock dashboard for Windows with a cyberpunk look. Live prices, a globe, radio, webcams, and an encrypted chat room.
+> Cyberpunk Windows desktop cockpit for crypto and stocks. Live prices, multi-asset candlestick charts, a 9-phase cosmic globe to Kerr singularity, 24 live webcams and TV feeds, FFT synthwave radio, Night City skyline and encrypted group chat.
 
+[![Release](https://img.shields.io/github/v/release/beeswaxpat/nexus-7?color=00f0ff&label=Release)](https://github.com/beeswaxpat/nexus-7/releases/latest)
 [![License: MIT](https://img.shields.io/badge/License-MIT-39ff14.svg)](LICENSE)
-[![Platform: Windows](https://img.shields.io/badge/Platform-Windows-0db9d7.svg)](#quick-start)
-[![Built with Electron](https://img.shields.io/badge/Built%20with-Electron-47848f.svg)](https://www.electronjs.org/)
+[![Platform: Windows](https://img.shields.io/badge/Platform-Windows%2064--bit-0db9d7.svg)](#download)
+[![Built with Electron](https://img.shields.io/badge/Electron-44-47848f.svg)](https://www.electronjs.org/)
 [![TypeScript](https://img.shields.io/badge/TypeScript-strict-3178c6.svg)](https://www.typescriptlang.org/)
 
-NEXUS-7 is a desktop app for people who keep a market screen open. It shows live crypto and stock prices, a Bitcoin chart, a wireframe globe that tracks real satellites and scrolls out to the edge of the universe, an encrypted group chat, free internet radio, public webcams and TV, and an animated synthwave skyline. It uses public APIs only. No accounts, no API keys, no telemetry.
+NEXUS-7 is a standalone Windows desktop dashboard for people who keep a market screen open. It pulls from public APIs only with no accounts and no API keys, and ships as a single portable executable with no installer.
 
-![NEXUS-7 dashboard](./docs/screenshot.png)
+![NEXUS-7 v0.2.0 Gemini Neon dashboard showing Earth orbital command, live markets, multi-asset BTC/USD chart, Nightride FM FFT spectrum and Night City](./docs/screenshot.png)
 
-Built with Electron, Vite, and TypeScript. Ships as a single portable Windows executable (no installer).
+## Download
+
+Grab the latest portable Windows 64-bit build from the [Releases page](https://github.com/beeswaxpat/nexus-7/releases/latest):
+
+- **[Download NEXUS-7-0.2.0.exe](https://github.com/beeswaxpat/nexus-7/releases/download/v0.2.0/NEXUS-7-0.2.0.exe)** (portable exe, ~99 MB, no installer, no admin prompt)
+
+Double-click to run. Settings persist in `%APPDATA%\NEXUS-7`. Because the build is unsigned, Windows SmartScreen warns once on first launch: click **More info** and then **Run anyway**.
+
+## Visual tour
+
+| Phase 9 Singularity + NVDA 15m chart + Crypto News | Phase 8 Stacked Branes (dual 4D tesseract) |
+| --- | --- |
+| ![Phase 9 Kerr Singularity black hole with NVDA 15m candlestick chart and live Crypto News](./docs/media/v020-singularity.png) | ![Phase 8 Dimensional Branes dual counter-rotating 4D tesseract](./docs/media/v020-branes.png) |
+
+![Ctrl+K cyberpunk Command Palette](./docs/media/v020-command-palette.png)
+
+## Controls and shortcuts
+
+| Action | How |
+| --- | --- |
+| Open Command Palette | Press `Ctrl+K` or click `CTRL+K` in the titlebar |
+| Toggle true fullscreen | Press `F11` or click the fullscreen icon |
+| Chart any stock or coin | Click any symbol in `STONKS`, `CRYPTO` or the bottom ticker |
+| Switch chart timeframe or EMA | Click `1m`, `5m`, `15m`, `1H`, `4H`, `1D` or `EMA` on the chart header |
+| Arm a local price alert | Hover any asset row and click the bell icon |
+| Enter holdings for portfolio total | Click an asset row's market cap cell and type units held (`0` clears) |
+| Blur dollar balances | Click the eye icon on either asset box |
+| Inspect or track on the Globe | Hover hubs, live satellites or planets, click a hub or satellite to lock camera, scroll to zoom through 9 phases or click `TOUR` |
+| Trigger Night City effects | Click the skyline for fireworks or `Shift+Click` for lightning |
+| Rearrange or resize panels | Drag any panel's grip to swap slots or drag the dividers between left boxes |
 
 ## Features
 
-### Asset boxes (STONKS and CRYPTO)
+### Markets, portfolio and multi-asset chart
 
-- Two editable boxes: STONKS for stocks and CRYPTO for crypto, with live prices, price tick flashes and 24h / 7d changes.
-- Click any asset symbol to load it directly into the candlestick chart, or hover and click the bell icon to arm a local price alert.
-- Click to add, remove or re-point any asset.
-- Editable holdings (quantity per asset) feed a combined-portfolio TOTAL cell. Everything starts at zero; click a row's market-cap cell to enter what you hold.
-- Privacy mode blurs dollar values and the portfolio total while leaving prices and percentages visible.
-
-### Command center
-
-- A featured asset (Bitcoin by default, re-pointable) with a big live price, market cap and 24h / 7d change.
-- A live Fear and Greed gauge.
-- An interactive multi-asset candlestick chart powered by lightweight-charts with 1m / 5m / 15m / 1H / 4H / 1D timeframes, volume histogram and toggleable neon EMA-20 line.
-- A bottom scrolling market ticker (click any coin to chart it).
-- A gold "second slot" card (SpaceX SPCX by default, re-pointable).
-- A `Ctrl+K` command palette for jumping to any globe phase, theme, tab, chart asset, timeframe or radio station.
+- **STONKS and CRYPTO boxes** Editable watchlists with live prices, price tick flashes and 24h / 7d moves. Click `+` to add any stock, crypto coin or DEX pair, click a title to rename a box, or click any market cap cell to enter holdings. All bags start at zero and `TOTAL` stays hidden until you enter quantities.
+- **Command center** Featured center asset (Bitcoin by default, re-pointable), live Fear and Greed gauge, gold second-slot card (SpaceX `SPCX` by default, re-pointable) and a bottom scrolling market ticker covering the top 50 non-stablecoin crypto assets.
+- **Multi-asset candlestick chart** Powered by `lightweight-charts` v5 across `1m`, `5m`, `15m`, `1H`, `4H` and `1D` with volume histogram and a toggleable neon EMA-20 overlay. Bitcoin on `1m` streams live ticks over Coinbase WebSocket.
+- **Local price alerts** Set above or below price targets on any asset to fire a synthesized Web Audio chime and neon HUD toast when crossed. Manage armed alerts in Settings.
 
 ### Ambient scenes
 
-- GLOBE: a wireframe Earth with dot-matrix continents in real day and night, city lights along the terminator, geomagnetic polar auroras, orbital meridian radar sweep, rising light spires on currently open global exchanges, real satellites and the ISS, an interactive tactical targeting reticle (hover to inspect hubs, satellites or planets; click to track) and a Cosmic Tour autopilot (`▶ TOUR`). Scroll through 9 cosmic phases: Earth, cislunar space, the solar system (with animated twin-tail comet), the Milky Way, the Local Group, the observable universe, the multiverse, dimensional branes (dual counter-rotating 4D tesseract with quantum conduits) and Phase 9 `SINGULARITY` (a relativistic Kerr black hole with gravitational lensing, Doppler beaming and polar plasma jets).
-- NIGHT CITY: a synthwave skyline with a towering central arcology pyramid, twin crossing searchlights, a live holographic asset billboard, audio-reactive beat pulses, click-to-launch fireworks and Shift+Click lightning. ULTRA synthwave mode is on by default; the scene controls or Settings switch it off.
-- Either scene can be swapped or hidden.
+- **GLOBE** Pure Canvas 2D wireframe Earth with dot-matrix continents in live day and night, city lights along the terminator, geomagnetic polar auroras, orbital meridian radar sweep, rising neon light spires on currently open global exchanges, real Celestrak satellites and the ISS, an interactive tactical targeting reticle and a 9-phase `TOUR` autopilot. Scroll out through 9 cosmic phases:
+  1. Earth Orbital Command
+  2. Cislunar space (Moon, orbit trail, Lagrange points)
+  3. Solar System (live planet ephemeris, asteroid and Kuiper belts, twin-tail comet)
+  4. Milky Way Galaxy
+  5. Local Group Cluster
+  6. Observable Universe cosmic web
+  7. Multiverse bubble foam
+  8. Dimensional Branes (dual counter-rotating 4D tesseract with quantum conduits)
+  9. `SINGULARITY` (relativistic Kerr black hole with warped lensed accretion arches, Doppler beaming, Einstein photon ring, polar plasma jets and 220 spiraling particles)
+- **NIGHT CITY** Animated synthwave skyline with a central arcology pyramid, twin crossing searchlights, live holographic price billboard, audio-reactive beat pulses, rare UFO flyovers, click fireworks and `Shift+Click` lightning. Toggle ULTRA synthwave or classic noir in Settings or on hover.
+- Either scene can be swapped between the center and corner slots or hidden completely.
 
 ### Right panel tabs
 
-- Crypto News and US Economy: live RSS feeds with persisted read state.
-- Jukebox: free 24/7 internet radio (Nightride FM synthwave plus SomaFM stations) with a live 24-bar Web Audio FFT spectrum analyzer, peak-hold caps and real-time artist/track metadata. Audio bass and highs pulse Night City and the Globe when audio-reactive mode is enabled.
-- TV: 12 verified 24/7 finance and world news streams resolved live in the main process, plus Next and 45-second auto-Scan controls.
-- MONITOR: 12 verified 24/7 global city, skyline and space live cams (Tokyo Shinjuku, Shibuya, Osaka, Seoul, Hong Kong, Taipei, Times Square, London, ISS Earth, Arctic Aurora, Venice and Namibia) with self-healing channel resolution. A fresh install opens here on Tokyo Shinjuku.
+- **MONITOR** 12 live 24/7 city, skyline and space webcams (Tokyo Shinjuku, Tokyo Shibuya, Osaka Dotonbori, Seoul Skyline, Hong Kong Peak, Taipei 101, Times Square, London Abbey Rd, ISS Live Earth, Arctic Aurora, Venice Rialto and Namibia Desert) backed by a self-healing main-process YouTube live resolver, scrollable preset strip, `Next` and 45-second `Scan` auto-cycling.
+- **TV** 12 live 24/7 finance and world news streams (Yahoo Finance, Bloomberg, Bitcoin Live, Sky News, DW News, France 24, Al Jazeera, NHK World, CNA Asia, LiveNOW FOX, NBC News and Euronews) with custom URL support.
+- **Jukebox** Free 24/7 internet radio (Nightride FM synthwave plus SomaFM channels) with a live 24-bar Web Audio FFT spectrum analyzer, peak-hold caps, real-time artist and track metadata, favorite star, volume persistence and non-CORS fallback. Bass and highs pulse Night City and the Globe when audio-reactive mode is enabled.
+- **Crypto News and US Economy** Live RSS headlines with persisted read state.
 
 ### Encrypted group chat (COMMS)
 
-- A built-in PUBLIC room shared by everyone running NEXUS-7.
-- PRIVATE rooms gated by a shared passphrase.
-- AES-GCM end-to-end encryption via WebCrypto, transported over public MQTT brokers.
-- The MQTT socket runs in the Electron main process, so chat works on restricted networks. Encryption stays client-side.
-- Quick-send emoji.
+- Built-in **PUBLIC** room shared by everyone running NEXUS-7 and **PRIVATE** rooms gated by any shared passphrase.
+- End-to-end AES-GCM encryption via WebCrypto with keys and MQTT topics derived client-side via PBKDF2.
+- The MQTT transport runs in the Electron main process so chat works on restricted networks, while encryption stays strictly client-side.
 
-### Settings, themes and alerts
+### Themes, Settings and chaos
 
-- Settings gear in the titlebar: 4 cyberpunk themes (Gemini Neon, Classic Cyan, Noir Amber and Phosphor Grid), audio-reactive scenes toggle, local price alerts (synthesized Web Audio chime + HUD toast), callsign and DPAPI-encrypted private-room passphrase reset, chaos toggles (banners, HACKED / LFG takeover, scanlines, auto message), scene arrangement and Night City ULTRA, layout resets and your own overlay images (multi-select, auto-downscaled).
-- Five LEDs in the titlebar show the health of each data source (hover for the last update); a red LED means the panels are showing last-known values.
-- "Chaos" effects: price-driven banners, accent recolor on pumps and dumps, and your uploaded images drifting in as overlays. None of it moves the layout.
-- Respects `prefers-reduced-motion`.
+- **4 cyberpunk themes** Switch between Gemini Neon, Classic Cyan, Noir Amber and Phosphor Grid in Settings or via `Ctrl+K`. Market pump, dump and LFG accent shifts stay layered on top.
+- **Chaos and overlays** Price-driven banners, HACKED / LFG takeovers, CRT scanlines, optional auto-message and custom user-uploaded meme overlays (multi-select, auto-downscaled).
+- **Health LEDs** Five status LEDs in the titlebar report live feed health on hover. Respects `prefers-reduced-motion`.
 
-## Quick Start
+## Run locally
 
-Requirements: Node 22 or newer, on Windows.
+Requirements: Node 22 or newer on Windows.
 
 ```bash
 npm install
 npm run dev
 ```
 
-`npm run dev` launches Vite and the Electron shell together (the full desktop app).
+`npm run dev` starts Vite and Electron together for the full desktop app.
 
-For a browser-only preview (no Electron shell, useful for quick UI work):
+For a standalone browser preview using mocked feeds:
 
 ```bash
 npm run dev:web
 ```
 
-Note: features that depend on the Electron main process (the MQTT chat socket, settings persistence) are limited or unavailable in the browser-only preview.
+Note: features that run in the Electron main process (MQTT relay, YouTube live stream resolver, multi-asset candle proxy and file-backed settings) use browser fallbacks in `dev:web`.
 
-## Build a portable .exe
+## Build a portable exe
 
 ```bash
 npm run build:exe
 ```
 
-The portable Windows executable is written to `dist/NEXUS-7-<version>.exe`. It is a single self-extracting exe: double-click to run, with no installer and no admin prompt. Settings persist in `%APPDATA%\NEXUS-7`.
-
-The build is unsigned, so Windows SmartScreen may show a "Windows protected your PC" prompt the first time you run it. Click "More info" and then "Run anyway". That is the standard prompt for any exe without a code-signing certificate.
+Writes `dist/NEXUS-7-<version>.exe` as a single self-extracting portable executable. `scripts/check-seed.mjs` runs automatically before packaging and refuses to bundle any personal `resources/seed-settings.json`.
 
 ## Tests
 
@@ -95,55 +119,29 @@ The build is unsigned, so Windows SmartScreen may show a "Windows protected your
 npm test
 ```
 
-`npm test` runs the unit suite (Vitest). The unit tests use no network.
+Runs the offline Vitest suite (7 files, 113 tests) plus strict TypeScript checks via `npx tsc --noEmit` and `npx tsc -p tsconfig.main.json --noEmit`.
 
 ```bash
 npm run selftest
 ```
 
-`npm run selftest` runs live checks against the real data sources (CoinGecko, Yahoo Finance, RSS feeds, Celestrak, and so on). These need an internet connection and may be flaky if an upstream source is down, so they are kept separate from the unit tests.
+Runs live checks against real external data sources (requires an internet connection).
 
-## Configuration
+## First-run seed (optional)
 
-Most configuration happens in place on the dashboard:
+On first launch, if `%APPDATA%\NEXUS-7\settings.json` does not exist yet, NEXUS-7 checks for `resources/seed-settings.json` and otherwise uses its built-in defaults (empty holdings). A neutral demo template ships as `resources/seed-settings.example.json`. Personal seed files are gitignored so they are never published.
 
-- Assets: the + button on each asset box opens a search for any coin or ticker; click the featured asset name (or the gold second-slot card) in the command center to re-point it; click a row's market-cap cell to enter how many units you hold.
-- Images: the app ships with no images; add your own to the overlay pool from Settings (multi-select, auto-downscaled). They drift in over the dashboard and appear on big BTC moves.
-- Chat rooms: the COMMS header names the room you are in; GO PRIVATE / GO PUBLIC switches. A private room is just a shared passphrase: everyone who types the same phrase lands in the same encrypted channel. Your callsign and a passphrase reset live in Settings.
-- Scenes: hover a scene for its swap / hide / ULTRA controls, or use the SCENES section in Settings. Privacy: the eye icon in either asset box blurs every dollar value. Layout: drag a panel's grip to swap it with another, drag the dividers between the left boxes to resize them.
+## Privacy and security
 
-### First-run seed (optional)
+- **No accounts, no API keys, no app telemetry** NEXUS-7 includes zero analytics, crash reporting or phone-home code.
+- **DPAPI-encrypted private chat passphrases** Private room passphrases are encrypted locally with Windows DPAPI via Electron `safeStorage` and are never written to `settings.json`, `localStorage` or logs.
+- **Client-side E2E chat** The PUBLIC room uses a built-in shared key so any NEXUS-7 user can join. Use a PRIVATE room with an out-of-band passphrase for private conversations.
+- **External feeds** The app connects directly to public market APIs, public MQTT brokers, radio streams and embedded YouTube live players (TV and MONITOR tabs). Those third-party services receive normal client network requests. See [SECURITY.md](SECURITY.md) for the full threat model and Electron isolation details.
 
-On first launch the app looks for `resources/seed-settings.json`. If that file is absent (the normal case for a fresh checkout), the app falls back to its built-in defaults and boots fine. A neutral demo seed ships as `resources/seed-settings.example.json`. To start from it, copy it to `resources/seed-settings.json` before running or building. Personal seed files are gitignored so they never get published.
+## Tech stack and data sources
 
-## Privacy and Security
-
-- No telemetry, no accounts, no API keys. NEXUS-7 does not phone home. All market data comes from public APIs.
-- The PUBLIC chat room's key ships inside the app. By design, every copy of NEXUS-7 derives the same key and topic, so anyone running NEXUS-7 can read messages in the public room. There is no history and no moderation. For anything sensitive, use a PRIVATE room with a passphrase you share out of band.
-- Private rooms use AES-GCM with a key and topic derived from your passphrase via PBKDF2 (WebCrypto). The passphrase is stored locally and is never sent or logged. Encryption happens client-side.
-- The app embeds remote YouTube iframes (the TV and MONITOR tabs) and connects to public MQTT brokers for chat. See [SECURITY.md](SECURITY.md) for details.
-
-## Tech stack
-
-- Electron 44
-- Vite 8
-- TypeScript 7 (strict mode)
-- lightweight-charts (candlestick chart)
-- mqtt (encrypted chat over WSS)
-- yahoo-finance2, rss-parser (data adapters)
-- Vitest (unit tests)
-- electron-builder (portable Windows build)
-
-### Data sources
-
-All public APIs, no keys required:
-
-- CoinGecko and DexScreener (crypto)
-- Yahoo Finance (stocks)
-- Alternative.me (Fear and Greed index)
-- Celestrak (satellite orbital data)
-- Coinbase (live BTC price)
-- RSS feeds (news and economy), plus Nightride FM and SomaFM (radio)
+- **App** Electron 44, Vite 8, TypeScript 7 strict, lightweight-charts v5, mqtt, yahoo-finance2, rss-parser, Vitest 5 and electron-builder.
+- **Data sources (all keyless public feeds)** CoinGecko and DexScreener (crypto), Coinbase Exchange (multi-timeframe crypto candles and live BTC WebSocket), Yahoo Finance (stocks and fallback multi-timeframe candles), Alternative.me (Fear and Greed), Celestrak (satellite orbital elements), RSS feeds (Cointelegraph, Decrypt, CoinDesk, CNBC, MarketWatch, Yahoo Finance), Nightride FM and SomaFM (radio streams and track metadata) and YouTube live embeds.
 
 ## Contributors
 
@@ -156,4 +154,4 @@ Contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) to get started
 
 ## License
 
-MIT. See [LICENSE](LICENSE). The copyright line reads "2026 beeswaxpat"; change it to your own name if you fork this.
+MIT. See [LICENSE](LICENSE). The copyright line reads `2026 beeswaxpat`, so change it to your own name if you fork this.
