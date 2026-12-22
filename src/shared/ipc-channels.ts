@@ -30,6 +30,15 @@ export const IPC = {
   CHAT_DISCONNECT: 'chat:disconnect', // renderer -> main
   CHAT_MESSAGE: 'chat:message', // main -> renderer: (wireBase64)
   CHAT_STATUS: 'chat:status', // main -> renderer: ('connecting' | 'connected' | 'error')
+  CHAT_PASSPHRASE_GET: 'chat:passphrase-get', // local-only safeStorage read (never in settings.json)
+  CHAT_PASSPHRASE_SET: 'chat:passphrase-set',
+  CHAT_PASSPHRASE_CLEAR: 'chat:passphrase-clear',
+
+  // Gemini Neon v0.2 capabilities: live stream preflight resolver, multi-asset
+  // candlestick history and live radio track metadata.
+  YOUTUBE_RESOLVE_LIVE: 'youtube:resolve-live',
+  CHART_FETCH_HISTORY: 'chart:fetch-history',
+  RADIO_NOW_PLAYING: 'radio:now-playing',
 
   // push (main -> renderer, one-way)
   PUSH_CRYPTO: 'push:crypto',

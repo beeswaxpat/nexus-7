@@ -13,17 +13,18 @@
 .box,
 .panel {
   background:
-    linear-gradient(180deg, color-mix(in srgb, var(--accent) 4%, transparent), transparent 38%),
+    linear-gradient(180deg, color-mix(in srgb, var(--accent) 5%, transparent), transparent 36%),
+    radial-gradient(120% 50% at 50% 0%, color-mix(in srgb, var(--accent-3, var(--accent-2)) 6%, transparent), transparent 70%),
     var(--bg-box);
   border: 1px solid var(--border);
   border-radius: var(--radius);
   padding: var(--pad);
   position: relative;
   isolation: isolate;
-  /* outer drop + a faint inner accent wash; recolors with --accent */
+  /* outer drop + crisp top specular rim + inner accent wash; recolors with --accent */
   box-shadow:
-    0 1px 0 color-mix(in srgb, var(--accent) 10%, transparent) inset,
-    0 8px 28px rgba(0, 0, 0, 0.5);
+    0 1px 0 color-mix(in srgb, var(--accent) 18%, transparent) inset,
+    0 8px 28px rgba(0, 0, 0, 0.55);
   transition: border-color 400ms ease, box-shadow 400ms ease;
 }
 
@@ -141,6 +142,13 @@
      for its rows, it scrolls instead of silently cutting off COMMS */
   overflow: hidden auto;
 }
+/* short windows: relax the COMMS floor before anything can collide (declared BEFORE
+   @container rules so swapped-in short slots keep their container overrides) */
+@media (max-height: 720px) {
+  .cc {
+    grid-template-rows: minmax(80px, 0.8fr) auto auto auto minmax(160px, 1.6fr);
+  }
+}
 /* a swapped-in short slot (the right-column panels, the left boxes): shrink the
    graphic row first, then let COMMS take a smaller floor, then scroll */
 @container (max-height: 559px) {
@@ -158,16 +166,6 @@
 .cc > div {
   min-height: 0;
   min-width: 0;
-}
-/* short windows: relax the COMMS floor before anything can collide (the window
-   also enforces a minimum size; this is the belt to that suspender) */
-@media (max-height: 720px) {
-  .cc {
-    /* COMMS wins the spare height on short windows: its header + message list
-       + emoji strip + input need ~160px before anything is clipped, while the
-       graphic is happy at its 80px floor */
-    grid-template-rows: minmax(80px, 0.8fr) auto auto auto minmax(160px, 1.6fr);
-  }
 }
 /* the wormhole cell: let the canvas own the space, clip any glow bleed */
 .cc__wormhole {

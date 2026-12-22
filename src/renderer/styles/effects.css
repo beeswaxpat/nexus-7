@@ -42,10 +42,9 @@ body[data-scanlines='on']::after {
 }
 
 /* ----------------------------------------------------- 2. vignette + grain */
-/* Always on (it is the "tube" curvature). A radial darkening of the corners plus
-   a faint repeating grain. Fixed, never interactive, sits above content but below
-   scanlines and overlay text so headlines stay readable. */
-body::after {
+/* Always on (it is the "tube" curvature). Mounted on #app::after (NOT body::after)
+   so body[data-scanlines='on']::after never overrides or erases the vignette. */
+#app::after {
   content: '';
   position: fixed;
   inset: 0;
@@ -123,6 +122,9 @@ body::before {
 }
 @media (prefers-reduced-motion: reduce) {
   #app { animation: none; }
+  body[data-scanlines='on']::after { animation: none; }
+  .asset-box__title,
+  .ncity__title { animation: none; }
 }
 
 /* ===========================================================================
@@ -152,7 +154,7 @@ body::before {
   animation-play-state: paused;
 }
 @media (prefers-reduced-motion: reduce) {
-  .ticker__track { animation-duration: 120s; }
+  .ticker__track { animation: none; }
 }
 
 /* ===========================================================================
@@ -209,7 +211,8 @@ body::before {
   61%, 100% { opacity: 0.28; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .nx-banner { animation: nx-banner-in 280ms ease-out; }
+  .nx-banner,
+  .nx-banner.is-leaving { animation: none; }
 }
 
 /* --- HACKED / LFG center overlay text --------------------------------------- */
@@ -325,4 +328,36 @@ body::before {
 @media (prefers-reduced-motion: reduce) {
   .nx-center__text--hacked,
   .nx-center__text--lfg { animation: none !important; }
+}
+
+/* ----------------------------------------------------- live price tick flash */
+.nx-tick-up {
+  animation: nx-flash-up 720ms ease-out;
+}
+.nx-tick-down {
+  animation: nx-flash-down 720ms ease-out;
+}
+@keyframes nx-flash-up {
+  0% {
+    color: #fff;
+    text-shadow: 0 0 12px var(--up), 0 0 22px var(--up);
+  }
+  100% {
+    color: var(--text);
+    text-shadow: 0 0 8px color-mix(in srgb, var(--accent) 16%, transparent);
+  }
+}
+@keyframes nx-flash-down {
+  0% {
+    color: #fff;
+    text-shadow: 0 0 12px var(--down), 0 0 22px var(--down);
+  }
+  100% {
+    color: var(--text);
+    text-shadow: 0 0 8px color-mix(in srgb, var(--accent) 16%, transparent);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .nx-tick-up,
+  .nx-tick-down { animation: none; }
 }

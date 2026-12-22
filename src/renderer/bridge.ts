@@ -9,8 +9,12 @@ import { defaultSettings, SPCX_IPO } from '../shared/constants';
 import type {
   AssetQuote,
   Candle,
+  ChartHistoryResult,
+  ChartInterval,
   FngData,
+  LiveStreamResolveResult,
   NewsItem,
+  RadioNowPlaying,
   ResolveResult,
   SatElement,
   SatGroup,
@@ -31,6 +35,12 @@ export interface Bridge {
   getSettings(): Promise<Settings>;
   setSettings(patch: Partial<Settings>): Promise<Settings>;
   openExternal(url: string): Promise<{ ok: boolean; error?: string }>;
+  resolveLiveStream?(src: string, fallbackSrc?: string): Promise<LiveStreamResolveResult>;
+  fetchChartHistory?(key: string, symbol: string, interval: ChartInterval): Promise<ChartHistoryResult>;
+  getRadioNowPlaying?(): Promise<RadioNowPlaying>;
+  getChatPassphrase?(): Promise<string>;
+  setChatPassphrase?(passphrase: string): Promise<boolean>;
+  clearChatPassphrase?(): Promise<boolean>;
   minimizeWindow(): void;
   toggleMaximizeWindow(): void;
   closeWindow(): void;
@@ -87,6 +97,9 @@ const MOCK_CRYPTO: Array<[string, string, string, number, number]> = [
 const MOCK_STOCKS: Array<[string, string, string, number, number | null]> = [
   ['yahoo:MSTR', 'MSTR', 'MicroStrategy Inc', 392.5, 9.7e10],
   ['yahoo:TSLA', 'TSLA', 'Tesla Inc', 310, 9.9e11],
+  ['yahoo:NVDA', 'NVDA', 'NVIDIA Corp', 138.4, 3.4e12],
+  ['yahoo:AAPL', 'AAPL', 'Apple Inc', 228.6, 3.5e12],
+  ['yahoo:INTC', 'INTC', 'Intel Corp', 24.8, 1.06e11],
   ['yahoo:STRC', 'STRC', 'Strategy Class C', 101.2, null],
   ['yahoo:STRK', 'STRK', 'Strategy Class K', 26.85, null],
   ['yahoo:STRF', 'STRF', 'Strategy Class F', 27.45, null]
@@ -214,24 +227,25 @@ function mockTicker(): TickerCoin[] {
 }
 
 let mockLastClose = 96000;
-function mockCandleHistory(): Candle[] {
-  const now = Math.floor(Date.now() / 1000);
+function mockCandleHistory(basePrice = 96000, stepSec = 60): Candle[] {
+  const now = Math.floor(Date.now() / 1000 / stepSec) * stepSec;
   const out: Candle[] = [];
-  let last = 96000;
+  let last = basePrice;
   for (let i = 120; i > 0; i--) {
-    const time = now - i * 60;
+    const time = now - i * stepSec;
     const open = last;
-    const close = Math.max(1, open + (Math.random() * 2 - 1) * 96000 * 0.0015);
+    const close = Math.max(0.01, open + (Math.random() * 2 - 1) * basePrice * 0.0025);
     out.push({
       time,
-      open: Number(open.toFixed(2)),
-      high: Number((Math.max(open, close) * 1.0008).toFixed(2)),
-      low: Number((Math.min(open, close) * 0.9992).toFixed(2)),
-      close: Number(close.toFixed(2))
+      open: Number(open.toFixed(basePrice >= 1 ? 2 : 5)),
+      high: Number((Math.max(open, close) * 1.0012).toFixed(basePrice >= 1 ? 2 : 5)),
+      low: Number((Math.min(open, close) * 0.9988).toFixed(basePrice >= 1 ? 2 : 5)),
+      close: Number(close.toFixed(basePrice >= 1 ? 2 : 5)),
+      volume: Number((10 + Math.random() * 90).toFixed(2))
     });
     last = close;
   }
-  mockLastClose = last;
+  if (basePrice === 96000 && stepSec === 60) mockLastClose = last;
   return out;
 }
 
@@ -353,7 +367,7 @@ function createBrowserMock(): Bridge {
       emitStatus('coingecko');
     };
     const pushStocks = (): void => {
-      subs.stocks.forEach((cb) => cb(mockStocks()));
+      subs.stocks.forEach((cb) => cb(stocksNow()));
       emitStatus('yahoo');
     };
     const pushFng = (): void => {
@@ -397,45 +411,50 @@ function createBrowserMock(): Bridge {
   // mirror that here so the pickers are exercisable under dev:web. Any configured
   // key outside the fixed mock lists gets a synthetic quote instead of loading
   // forever.
-  const extraQuotes = (): AssetQuote[] => {
+  const extraQuotes = (wantKind: 'crypto' | 'stock'): AssetQuote[] => {
     const configured = [
       ...(settings.friendAssets ?? []),
       ...(settings.ownerAssets ?? []),
       settings.centerAsset ?? '',
-      settings.secondaryAsset ?? '' // re-pointed gold slot gets a fabricated mock quote too
+      settings.secondaryAsset ?? ''
     ];
     const out: AssetQuote[] = [];
     const seen = new Set<string>();
     for (const raw of configured) {
-      const key = (raw ?? '').trim().toLowerCase();
-      if (!key || seen.has(key)) continue;
-      seen.add(key);
+      const trimmed = (raw ?? '').trim();
+      const lower = trimmed.toLowerCase();
+      if (!lower || seen.has(lower)) continue;
+      seen.add(lower);
+      const isYahoo = lower.startsWith('yahoo:');
+      if ((wantKind === 'stock') !== isYahoo) continue;
       const known =
-        MOCK_CRYPTO.some(([k]) => k.toLowerCase() === key) ||
-        MOCK_STOCKS.some(([k]) => k.toLowerCase() === key);
+        MOCK_CRYPTO.some(([k]) => k.toLowerCase() === lower) ||
+        MOCK_STOCKS.some(([k]) => k.toLowerCase() === lower);
       if (known) continue;
-      const id = key.split(':')[1] ?? key;
+      const rawId = trimmed.includes(':') ? trimmed.slice(trimmed.indexOf(':') + 1) : trimmed;
+      const canonicalKey = isYahoo ? `yahoo:${rawId.toUpperCase()}` : lower;
       out.push({
-        key,
-        symbol: id.slice(0, 5).toUpperCase(),
-        name: id.replace(/-/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()),
-        kind: 'crypto' as const,
+        key: canonicalKey,
+        symbol: rawId.slice(0, 5).toUpperCase(),
+        name: rawId.replace(/-/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()),
+        kind: isYahoo ? 'stock' : 'crypto',
         price: Number(wiggle(123.45, 0.01).toFixed(2)),
         change24h: Number((Math.random() * 24 - 8).toFixed(2)),
         change7d: Number((Math.random() * 40 - 15).toFixed(2)),
         marketCap: 1.2e9,
-        source: 'coingecko',
+        source: isYahoo ? 'yahoo' : 'coingecko',
         stale: false,
         asOf: Date.now()
       });
     }
     return out;
   };
-  const cryptoNow = (): AssetQuote[] => [...mockCrypto(), ...extraQuotes()];
+  const cryptoNow = (): AssetQuote[] => [...mockCrypto(), ...extraQuotes('crypto')];
+  const stocksNow = (): AssetQuote[] => [...mockStocks(), ...extraQuotes('stock')];
 
   const snapshot = (): Snapshot => ({
     crypto: cryptoNow(),
-    stocks: mockStocks(),
+    stocks: stocksNow(),
     fng: mockFng(),
     news: mockNews(),
     ticker: mockTicker(),
@@ -479,19 +498,105 @@ function createBrowserMock(): Bridge {
     },
     getSettings: async () => settings,
     setSettings: async (patch: Partial<Settings>) => {
+      const p = patch && typeof patch === 'object' && !Array.isArray(patch) ? patch : {};
       settings = {
         ...settings,
-        ...patch,
-        chaos: { ...settings.chaos, ...(patch.chaos ?? {}) },
-        boxTitles: { ...settings.boxTitles, ...(patch.boxTitles ?? {}) },
-        holdings: { ...settings.holdings, ...(patch.holdings ?? {}) },
-        scenes: { ...settings.scenes, ...(patch.scenes ?? {}) }
+        ...p,
+        chaos: { ...settings.chaos, ...(p.chaos ?? {}) },
+        boxTitles: { ...settings.boxTitles, ...(p.boxTitles ?? {}) },
+        holdings: { ...settings.holdings, ...(p.holdings ?? {}) },
+        scenes: { ...settings.scenes, ...(p.scenes ?? {}) },
+        leftFlex: {
+          ...(settings.leftFlex ?? { friend: 1, owner: 1, chart: 1.25 }),
+          ...(p.leftFlex ?? {})
+        },
+        jukebox: { ...settings.jukebox, ...(p.jukebox ?? {}) },
+        images: {
+          custom: Array.isArray(p.images?.custom)
+            ? p.images.custom
+            : (settings.images?.custom ?? [])
+        }
       };
       return settings;
     },
+    resolveLiveStream: async (src: string, fallbackSrc?: string) => {
+      // Browser-only dev:web fallback: map known @handles to real embeddable live IDs.
+      const MOCK_HANDLES: Record<string, string> = {
+        '@YahooFinance': 'KQp-e_XQnDE',
+        '@NHKWORLDJAPAN': 'IimtbuqYIE8',
+        '@channelnewsasia': '-PWMxjBgr0k',
+        '@NBCNews': '_pHI24HBdMQ',
+        '@euronews': 'pykpO5kQJ98',
+        '@NASA': '-7rurBIgjgw',
+        '@ILoveYouVenice': 'nviU2HYj-Jc'
+      };
+      const clean = (src ?? '').trim();
+      const handleId = MOCK_HANDLES[clean];
+      if (handleId) {
+        return {
+          ok: true,
+          videoId: handleId,
+          embedUrl: `https://www.youtube.com/embed/${handleId}?autoplay=1&mute=1&playsinline=1&enablejsapi=1&rel=0`,
+          watchUrl: `https://www.youtube.com/watch?v=${handleId}`,
+          isLive: true
+        };
+      }
+      const fb = (fallbackSrc ?? '').trim();
+      const target = fb || clean;
+      if (/^UC[\w-]{22}$/.test(target)) {
+        return {
+          ok: true,
+          embedUrl: `https://www.youtube.com/embed/live_stream?channel=${target}&autoplay=1&mute=1&playsinline=1&enablejsapi=1&rel=0`,
+          watchUrl: `https://www.youtube.com/channel/${target}/live`,
+          isLive: true
+        };
+      }
+      return { ok: false, reason: 'dev:web mock pass-through' };
+    },
+    fetchChartHistory: async (key: string, symbol: string, interval: ChartInterval): Promise<ChartHistoryResult> => {
+      const safeKey = typeof key === 'string' ? key : 'coingecko:bitcoin';
+      const stepMap: Record<ChartInterval, number> = {
+        '1m': 60,
+        '5m': 300,
+        '15m': 900,
+        '1h': 3600,
+        '4h': 14400,
+        '1d': 86400
+      };
+      const all = [...MOCK_CRYPTO, ...MOCK_STOCKS];
+      const hit = all.find(([k]) => k.toLowerCase() === safeKey.toLowerCase());
+      const base = hit ? hit[3] : 150;
+      const sym = symbol || hit?.[1] || safeKey.split(':')[1]?.toUpperCase() || 'BTC';
+      return {
+        ok: true,
+        key: safeKey,
+        symbol: sym,
+        interval,
+        candles: mockCandleHistory(base, stepMap[interval] ?? 60),
+        liveCapable: safeKey.toLowerCase() === 'coingecko:bitcoin' && interval === '1m',
+        source: 'mock'
+      };
+    },
+    getRadioNowPlaying: async (): Promise<RadioNowPlaying> => ({
+      tracks: {
+        'Nightride FM': 'XYDAKOR - Exit Infinity Loop (Redux)',
+        Chillsynth: 'Hotel Pools - Midnight Drive',
+        Datawave: 'Perturbator - Neo Tokyo',
+        'Space Station': 'Solar Fields - Blue Moon Station'
+      },
+      asOf: Date.now()
+    }),
     openExternal: async (url: string) => {
-      window.open(url, '_blank', 'noopener');
-      return { ok: true };
+      try {
+        const parsed = new URL(url);
+        if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+          return { ok: false, error: 'Blocked non-http(s) URL' };
+        }
+        window.open(parsed.href, '_blank', 'noopener,noreferrer');
+        return { ok: true };
+      } catch {
+        return { ok: false, error: 'Invalid URL' };
+      }
     },
     // window controls are no-ops in a plain browser (dev:web)
     minimizeWindow: () => {},

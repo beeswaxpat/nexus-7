@@ -42,6 +42,53 @@ export interface Candle {
   high: number;
   low: number;
   close: number;
+  volume?: number;
+}
+
+/** Supported chart timeframes for the interactive candlestick panel. */
+export type ChartInterval = '1m' | '5m' | '15m' | '1h' | '4h' | '1d';
+
+/** Candlestick history response for any stock or crypto asset. */
+export interface ChartHistoryResult {
+  ok: boolean;
+  key: string;
+  symbol: string;
+  interval: ChartInterval;
+  candles: Candle[];
+  liveCapable: boolean;
+  source: string;
+  error?: string;
+}
+
+/** Preflight resolution result for a YouTube live stream or webcam preset. */
+export interface LiveStreamResolveResult {
+  ok: boolean;
+  embedUrl?: string;
+  watchUrl?: string;
+  videoId?: string;
+  title?: string;
+  isLive?: boolean;
+  reason?: string;
+}
+
+/** Currently playing artist/title map keyed by station slug or name. */
+export interface RadioNowPlaying {
+  tracks: Record<string, string>;
+  asOf: number;
+}
+
+/** Selectable cyberpunk visual theme presets. */
+export type ThemeId = 'gemini-neon' | 'classic-cyan' | 'blade-amber' | 'toxic-matrix';
+
+/** User-configured local price alert for any asset. */
+export interface PriceAlert {
+  id: string;
+  key: string;
+  symbol: string;
+  target: number;
+  direction: 'above' | 'below';
+  triggered?: boolean;
+  createdAt: number;
 }
 
 /** Fear & Greed index reading. */
@@ -216,6 +263,22 @@ export interface Settings {
    * profiles, which fall back to { custom: [] }.
    */
   images?: ImageSettings;
+  /** Visual theme preset (default 'gemini-neon'). Reactive pump/dump still overrides --accent. */
+  theme?: ThemeId;
+  /** Audio-reactive sync: Jukebox FFT energy pulses Night City + Globe accents. */
+  audioReactive?: boolean;
+  /** Active COMMS room ('public' | 'private'), persisted so portable exe remembers across ports. */
+  chatRoom?: 'public' | 'private';
+  /** Opened news headline URLs (capped at 300), persisted across portable exe restarts. */
+  visitedNews?: string[];
+  /** Active asset key shown in the chart panel (default 'coingecko:bitcoin'). */
+  chartAsset?: string;
+  /** Active chart timeframe (default '1m'). */
+  chartInterval?: ChartInterval;
+  /** Whether the EMA-20 neon overlay renders on the candlestick chart. */
+  chartShowEma?: boolean;
+  /** User-configured local price alerts. */
+  alerts?: PriceAlert[];
 }
 
 /**

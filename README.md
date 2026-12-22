@@ -17,31 +17,33 @@ Built with Electron, Vite, and TypeScript. Ships as a single portable Windows ex
 
 ### Asset boxes (STONKS and CRYPTO)
 
-- Two editable boxes: STONKS for stocks and CRYPTO for crypto, with live prices and 24h / 7d changes.
-- Click to add, remove, or re-point any asset.
+- Two editable boxes: STONKS for stocks and CRYPTO for crypto, with live prices, price tick flashes and 24h / 7d changes.
+- Click any asset symbol to load it directly into the candlestick chart, or hover and click the bell icon to arm a local price alert.
+- Click to add, remove or re-point any asset.
 - Editable holdings (quantity per asset) feed a combined-portfolio TOTAL cell. Everything starts at zero; click a row's market-cap cell to enter what you hold.
 - Privacy mode blurs dollar values and the portfolio total while leaving prices and percentages visible.
 
 ### Command center
 
-- A featured asset (Bitcoin by default, re-pointable) with a big live price, market cap, and 24h / 7d change.
+- A featured asset (Bitcoin by default, re-pointable) with a big live price, market cap and 24h / 7d change.
 - A live Fear and Greed gauge.
-- A live candlestick chart powered by lightweight-charts.
-- A bottom scrolling market ticker.
+- An interactive multi-asset candlestick chart powered by lightweight-charts with 1m / 5m / 15m / 1H / 4H / 1D timeframes, volume histogram and toggleable neon EMA-20 line.
+- A bottom scrolling market ticker (click any coin to chart it).
 - A gold "second slot" card (SpaceX SPCX by default, re-pointable).
+- A `Ctrl+K` command palette for jumping to any globe phase, theme, tab, chart asset, timeframe or radio station.
 
 ### Ambient scenes
 
-- GLOBE: a wireframe Earth with dot-matrix continents in real day and night, city lights that switch on as the terminator passes, real satellites and the ISS, and a parallax star field. Scroll to pull back through 8 phases: Earth, cislunar space (Moon, its trail, the Lagrange points), the solar system (planet trails, the asteroid and Kuiper belts, corona), the Milky Way, the Local Group, the observable universe, the multiverse, and the dimensional planes with a 4D tesseract. Stars streak while you zoom, a ring pulse marks each boundary, a SCALE readout counts the field width from kilometers to gigalight-years, and the ladder on the right jumps to any phase. Meteors hit now and then.
-- NIGHT CITY: a synthwave skyline with a rare alien UFO flyover. ULTRA synthwave mode is on by default; the scene controls or Settings switch it off.
+- GLOBE: a wireframe Earth with dot-matrix continents in real day and night, city lights along the terminator, geomagnetic polar auroras, orbital meridian radar sweep, rising light spires on currently open global exchanges, real satellites and the ISS, an interactive tactical targeting reticle (hover to inspect hubs, satellites or planets; click to track) and a Cosmic Tour autopilot (`▶ TOUR`). Scroll through 9 cosmic phases: Earth, cislunar space, the solar system (with animated twin-tail comet), the Milky Way, the Local Group, the observable universe, the multiverse, dimensional branes (dual counter-rotating 4D tesseract with quantum conduits) and Phase 9 `SINGULARITY` (a relativistic Kerr black hole with gravitational lensing, Doppler beaming and polar plasma jets).
+- NIGHT CITY: a synthwave skyline with a towering central arcology pyramid, twin crossing searchlights, a live holographic asset billboard, audio-reactive beat pulses, click-to-launch fireworks and Shift+Click lightning. ULTRA synthwave mode is on by default; the scene controls or Settings switch it off.
 - Either scene can be swapped or hidden.
 
 ### Right panel tabs
 
-- Crypto News and US Economy: live RSS feeds.
-- Jukebox: free 24/7 internet radio (Nightride FM synthwave plus SomaFM stations).
-- TV: a finance live stream.
-- MONITOR: rotating 24/7 public webcams, including the ISS live Earth feed, plus city and nature cams. A fresh install opens here, on a live Tokyo street.
+- Crypto News and US Economy: live RSS feeds with persisted read state.
+- Jukebox: free 24/7 internet radio (Nightride FM synthwave plus SomaFM stations) with a live 24-bar Web Audio FFT spectrum analyzer, peak-hold caps and real-time artist/track metadata. Audio bass and highs pulse Night City and the Globe when audio-reactive mode is enabled.
+- TV: 12 verified 24/7 finance and world news streams resolved live in the main process, plus Next and 45-second auto-Scan controls.
+- MONITOR: 12 verified 24/7 global city, skyline and space live cams (Tokyo Shinjuku, Shibuya, Osaka, Seoul, Hong Kong, Taipei, Times Square, London, ISS Earth, Arctic Aurora, Venice and Namibia) with self-healing channel resolution. A fresh install opens here on Tokyo Shinjuku.
 
 ### Encrypted group chat (COMMS)
 
@@ -51,9 +53,9 @@ Built with Electron, Vite, and TypeScript. Ships as a single portable Windows ex
 - The MQTT socket runs in the Electron main process, so chat works on restricted networks. Encryption stays client-side.
 - Quick-send emoji.
 
-### Settings and chaos
+### Settings, themes and alerts
 
-- Settings gear in the titlebar: callsign and private-room passphrase reset, the chaos toggles (banners, HACKED / LFG takeover, scanlines, auto message), scene arrangement and Night City ULTRA, layout resets, and your own overlay images (multi-select, auto-downscaled).
+- Settings gear in the titlebar: 4 cyberpunk themes (Gemini Neon, Classic Cyan, Noir Amber and Phosphor Grid), audio-reactive scenes toggle, local price alerts (synthesized Web Audio chime + HUD toast), callsign and DPAPI-encrypted private-room passphrase reset, chaos toggles (banners, HACKED / LFG takeover, scanlines, auto message), scene arrangement and Night City ULTRA, layout resets and your own overlay images (multi-select, auto-downscaled).
 - Five LEDs in the titlebar show the health of each data source (hover for the last update); a red LED means the panels are showing last-known values.
 - "Chaos" effects: price-driven banners, accent recolor on pumps and dumps, and your uploaded images drifting in as overlays. None of it moves the layout.
 - Respects `prefers-reduced-motion`.

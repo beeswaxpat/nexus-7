@@ -24,8 +24,9 @@ export async function fetchCandles(granularity = 60): Promise<Candle[]> {
 
   const candles: Candle[] = [];
   for (const r of rows) {
-    // Remap [time, low, high, open, close, volume] -> {time, open, high, low, close}.
-    const [time, low, high, open, close] = r;
+    if (!Array.isArray(r) || r.length < 5) continue;
+    // Remap [time, low, high, open, close, volume] -> {time, open, high, low, close, volume}.
+    const [time, low, high, open, close, volume] = r;
     if (
       !Number.isFinite(time) ||
       !Number.isFinite(open) ||
@@ -34,7 +35,7 @@ export async function fetchCandles(granularity = 60): Promise<Candle[]> {
       !Number.isFinite(close)
     )
       continue;
-    candles.push({ time, open, high, low, close });
+    candles.push({ time, open, high, low, close, volume: Number.isFinite(volume) ? volume : undefined });
   }
   // Coinbase returns newest-first; the chart needs oldest-first.
   candles.sort((a, b) => a.time - b.time);
@@ -82,6 +83,7 @@ export function openLiveTicker(cb: CandleTickCallback, granularity = 60): () => 
   let closed = false;
   let socket: WsLike | null = null;
   let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+  let idleTimer: ReturnType<typeof setTimeout> | null = null;
   let attempt = 0;
 
   // Track the open price of the current minute bucket so the live candle has a body.
@@ -90,8 +92,23 @@ export function openLiveTicker(cb: CandleTickCallback, granularity = 60): () => 
   let high = NaN;
   let low = NaN;
 
+  const resetIdleWatchdog = (): void => {
+    if (idleTimer) clearTimeout(idleTimer);
+    if (closed) return;
+    idleTimer = setTimeout(() => {
+      idleTimer = null;
+      if (closed || !socket) return;
+      try {
+        socket.close();
+      } catch {
+        /* ignore */
+      }
+    }, 90_000);
+  };
+
   const onPrice = (price: number): void => {
-    if (!Number.isFinite(price)) return;
+    if (closed || !Number.isFinite(price)) return;
+    resetIdleWatchdog();
     const now = Math.floor(Date.now() / 1000); // compute current time at runtime
     const time = Math.floor(now / granularity) * granularity;
     if (time !== bucket) {
@@ -108,6 +125,7 @@ export function openLiveTicker(cb: CandleTickCallback, granularity = 60): () => 
   };
 
   const handleMessage = (raw: unknown): void => {
+    if (closed) return;
     let text: string;
     if (typeof raw === 'string') text = raw;
     else if (raw && typeof (raw as { data?: unknown }).data === 'string') text = (raw as { data: string }).data;
@@ -122,12 +140,15 @@ export function openLiveTicker(cb: CandleTickCallback, granularity = 60): () => 
   };
 
   const scheduleReconnect = (): void => {
-    if (closed) return;
+    if (closed || reconnectTimer) return;
     // Exponential backoff capped at 30s, with jitter so two clients don't sync up.
     const base = Math.min(30_000, 1000 * 2 ** Math.min(attempt, 5));
     const wait = base + Math.floor(Math.random() * 500);
     attempt++;
-    reconnectTimer = setTimeout(connect, wait);
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = null;
+      void connect();
+    }, wait);
   };
 
   const connect = async (): Promise<void> => {
@@ -151,7 +172,9 @@ export function openLiveTicker(cb: CandleTickCallback, granularity = 60): () => 
     socket = ws;
 
     const subscribe = (): void => {
+      if (closed || socket !== ws) return;
       attempt = 0; // healthy connection resets backoff
+      resetIdleWatchdog();
       try {
         ws.send(JSON.stringify({ type: 'subscribe', product_ids: [PRODUCT], channels: ['ticker'] }));
       } catch {
@@ -159,21 +182,30 @@ export function openLiveTicker(cb: CandleTickCallback, granularity = 60): () => 
       }
     };
     const handleClose = (): void => {
-      if (socket === ws) socket = null;
+      if (socket !== ws) return;
+      socket = null;
+      if (idleTimer) {
+        clearTimeout(idleTimer);
+        idleTimer = null;
+      }
       scheduleReconnect();
     };
 
     // Support both the Node `ws` (.on) and a global WebSocket (on* handlers).
     if (typeof ws.on === 'function') {
       ws.on('open', subscribe);
-      ws.on('message', (d: unknown) => handleMessage(d));
+      ws.on('message', (d: unknown) => {
+        if (socket === ws) handleMessage(d);
+      });
       ws.on('error', () => {
         /* 'close' fires after 'error' on ws; let handleClose drive reconnect */
       });
       ws.on('close', handleClose);
     } else {
       ws.onopen = subscribe;
-      ws.onmessage = (ev: unknown) => handleMessage(ev);
+      ws.onmessage = (ev: unknown) => {
+        if (socket === ws) handleMessage(ev);
+      };
       ws.onerror = () => {
         /* onclose drives reconnect */
       };
@@ -189,13 +221,22 @@ export function openLiveTicker(cb: CandleTickCallback, granularity = 60): () => 
       clearTimeout(reconnectTimer);
       reconnectTimer = null;
     }
+    if (idleTimer) {
+      clearTimeout(idleTimer);
+      idleTimer = null;
+    }
     if (socket) {
+      const s = socket;
+      socket = null;
       try {
-        socket.close();
+        s.onopen = null;
+        s.onmessage = null;
+        s.onerror = null;
+        s.onclose = null;
+        s.close();
       } catch {
         /* already closing */
       }
-      socket = null;
     }
   };
 }

@@ -15,6 +15,7 @@ import { emojiFor, emojiGlyph, emojiPulses, type Emoji } from '../../core/reacti
 import { centerKey } from '../../core/center';
 import { getCachedSettings, update as updateSettings } from '../../state/settings';
 import { PRIVACY_EVENT, markPrivate } from '../../core/privacy';
+import { ALERT_PROMPT, CHART_SELECT, emit } from '../../core/events';
 
 import './asset-box.css';
 
@@ -49,6 +50,8 @@ interface RowRefs {
   cap: HTMLElement;
   /** Last quote applied; lets the holdings editor re-render without new data. */
   quote: AssetQuote;
+  /** Last finite price applied so live polls can fire tick-up/down flashes. */
+  lastPrice: number | null;
   /** True while the cap cell is being edited (applyQuote leaves it alone). */
   editingQty: boolean;
 }
@@ -145,15 +148,15 @@ function startQtyEdit(refs: RowRefs): void {
     if (commit) {
       const raw = (cap.textContent ?? '').replace(/[,$\s]/g, '');
       const parsed = raw === '' ? 0 : Number(raw);
-      const qty = Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
-      if (qty !== prior) {
-        // Persist FIRST, then tell the box (and the BTC strip, which listens on
-        // window) to recompute: by the time the event fires the settings cache is
-        // fresh, so one render is enough and nothing needs a guessed retry timer.
-        const notify = (): void => {
-          refs.root.dispatchEvent(new CustomEvent('nexus:holdings-changed', { bubbles: true }));
-        };
-        updateSettings({ holdings: { [refs.quote.key]: qty } }).then(notify, notify);
+      // Only accept empty/0 (clear) or a valid positive number; never wipe bag on a typo like "12..5".
+      if (Number.isFinite(parsed) && parsed >= 0) {
+        const qty = parsed;
+        if (qty !== prior) {
+          const notify = (): void => {
+            refs.root.dispatchEvent(new CustomEvent('nexus:holdings-changed', { bubbles: true }));
+          };
+          updateSettings({ holdings: { [refs.quote.key]: qty } }).then(notify, notify);
+        }
       }
     }
     renderCap(refs);
@@ -161,9 +164,11 @@ function startQtyEdit(refs: RowRefs): void {
   const onKey = (e: KeyboardEvent): void => {
     if (e.key === 'Enter') {
       e.preventDefault();
+      e.stopPropagation();
       finish(true);
     } else if (e.key === 'Escape') {
       e.preventDefault();
+      e.stopPropagation();
       finish(false);
     }
   };
@@ -180,9 +185,23 @@ function applyQuote(refs: RowRefs, quote: AssetQuote): void {
   applyEmoji(refs.emoji, emojiFor(quote.change24h ?? null, isCenterAssetKey(quote.key)));
 
   refs.name.textContent = rowLabel(quote);
-  refs.name.title = quote.name || rowLabel(quote);
+  refs.name.title = `${quote.name || rowLabel(quote)} (click to chart)`;
 
-  refs.price.textContent = formatPrice(quote.price ?? null);
+  const nextPrice = quote.price ?? null;
+  if (
+    refs.lastPrice != null &&
+    nextPrice != null &&
+    Number.isFinite(nextPrice) &&
+    nextPrice !== refs.lastPrice
+  ) {
+    const cls = nextPrice > refs.lastPrice ? 'nx-tick-up' : 'nx-tick-down';
+    refs.price.classList.remove('nx-tick-up', 'nx-tick-down');
+    void refs.price.offsetWidth;
+    refs.price.classList.add(cls);
+  }
+  if (nextPrice != null && Number.isFinite(nextPrice)) refs.lastPrice = nextPrice;
+
+  refs.price.textContent = formatPrice(nextPrice);
 
   applyChange(refs.change24h, quote.change24h ?? null);
   applyChange(refs.change7d, quote.change7d ?? null);
@@ -196,11 +215,18 @@ function applyQuote(refs: RowRefs, quote: AssetQuote): void {
 /** Create (do not mount) a row element for one quote. Signature FROZEN. */
 export function createAssetRow(quote: AssetQuote): HTMLElement {
   const emoji = el('span', { class: 'asset-row__emoji' });
-  const name = el('span', { class: 'asset-row__name' });
+  const name = el('span', { class: 'asset-row__name', role: 'button', tabindex: '0' });
   const price = el('span', { class: 'asset-row__price' });
   const change24h = el('span', { class: 'asset-row__change asset-row__change--24h' });
   const change7d = el('span', { class: 'asset-row__change asset-row__change--7d' });
   const cap = el('span', { class: 'asset-row__cap', role: 'button', tabindex: '0' });
+  const alertBtn = el('button', {
+    class: 'asset-row__alert',
+    type: 'button',
+    title: 'Set price alert',
+    'aria-label': 'Set price alert',
+    text: '🔔'
+  });
   const stale = el('span', { class: 'asset-row__stale', 'aria-hidden': 'true' });
 
   const root = el(
@@ -212,6 +238,7 @@ export function createAssetRow(quote: AssetQuote): HTMLElement {
     change24h,
     change7d,
     cap,
+    alertBtn,
     stale
   );
 
@@ -224,9 +251,34 @@ export function createAssetRow(quote: AssetQuote): HTMLElement {
     change7d,
     cap,
     quote,
+    lastPrice: quote.price != null && Number.isFinite(quote.price) ? quote.price : null,
     editingQty: false
   };
   refsByRow.set(root, refs);
+
+  name.classList.add('asset-row__name--pick');
+  const openChart = (): void => {
+    emit(CHART_SELECT, {
+      key: refs.quote.key,
+      symbol: refs.quote.symbol || rowLabel(refs.quote),
+      name: refs.quote.name || rowLabel(refs.quote)
+    });
+  };
+  name.addEventListener('click', openChart);
+  name.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      openChart();
+    }
+  });
+  alertBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    emit(ALERT_PROMPT, {
+      key: refs.quote.key,
+      symbol: refs.quote.symbol || rowLabel(refs.quote),
+      price: refs.quote.price
+    });
+  });
 
   cap.addEventListener('click', () => startQtyEdit(refs));
   cap.addEventListener('keydown', (e) => {

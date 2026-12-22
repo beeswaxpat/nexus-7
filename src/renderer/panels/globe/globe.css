@@ -123,14 +123,44 @@
   left: 0;
   right: 0;
   bottom: 0;
-  height: 18px;
-  z-index: 3;
+  height: 20px;
+  z-index: 4;
   pointer-events: none;
   display: flex;
   align-items: center;
+  justify-content: space-between;
   padding: 0 10px;
   border-top: 1px solid rgba(150, 220, 255, 0.16);
-  background: linear-gradient(to top, rgba(6, 12, 22, 0.7), rgba(6, 12, 22, 0));
+  background: linear-gradient(to top, rgba(6, 12, 22, 0.78), rgba(6, 12, 22, 0));
+}
+
+.globe__tour-btn {
+  flex: 0 0 auto;
+  white-space: nowrap;
+  pointer-events: auto;
+  appearance: none;
+  border: 1px solid color-mix(in srgb, var(--accent) 42%, transparent);
+  background: color-mix(in srgb, var(--bg, #04050c) 76%, transparent);
+  color: color-mix(in srgb, var(--accent) 85%, var(--text));
+  font-family: var(--font-mono);
+  font-size: 8px;
+  letter-spacing: 0.16em;
+  line-height: 1;
+  padding: 2px 7px;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: border-color 140ms ease, background 140ms ease, box-shadow 140ms ease, color 140ms ease;
+}
+.globe__tour-btn:hover {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  box-shadow: 0 0 8px var(--glow-soft);
+}
+.globe__tour-btn.is-active {
+  color: #fff;
+  border-color: var(--accent-2);
+  background: color-mix(in srgb, var(--accent-2) 28%, transparent);
+  box-shadow: 0 0 10px color-mix(in srgb, var(--accent-2) 60%, transparent);
 }
 
 .globe__lip::before {
@@ -152,6 +182,10 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
   font-family: var(--font-mono);
   font-size: 9px;
   letter-spacing: 0.14em;
@@ -195,15 +229,15 @@
    is the ::before hairline; the cursor slides along it with the eased zoom. */
 .globe__ladder {
   position: absolute;
-  top: 34px;
-  bottom: 30px;
+  top: 28px;
+  bottom: 26px;
   right: 12px;
   z-index: 4;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
   align-items: flex-end;
-  width: 92px;
+  width: 96px;
   pointer-events: none;
 }
 
@@ -307,11 +341,11 @@
   .globe__bezel::after { display: none; }
   .globe__lip { height: 14px; }
   .globe__ladder { width: 12px; }
-  .globe__rung-label { display: none; }
+  .globe__rung .globe__rung-label { display: none; }
 }
 
-/* Short viewports: the ladder needs room for eight rungs. */
-@container (max-height: 150px) {
+/* Short viewports: the ladder needs room for nine rungs. */
+@container (max-height: 168px) {
   .globe__ladder { display: none; }
   .globe__scale { display: none; }
 }

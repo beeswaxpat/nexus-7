@@ -377,3 +377,47 @@
 .nx-set-about:hover .nx-set-about__link {
   color: var(--accent, #22e3ff);
 }
+
+/* theme preset cards */
+.nx-set-themes {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+.nx-set-theme {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg-box);
+  color: var(--text);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 120ms ease, background 120ms ease, box-shadow 120ms ease;
+}
+.nx-set-theme:hover {
+  border-color: color-mix(in srgb, var(--accent) 55%, var(--border));
+}
+.nx-set-theme.is-active {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 14%, var(--bg-box));
+  box-shadow: 0 0 12px var(--glow-soft);
+}
+.nx-set-theme__swatch {
+  flex: 0 0 16px;
+  height: 16px;
+  border-radius: 50%;
+  box-shadow: 0 0 8px rgba(255, 255, 255, 0.25);
+}
+.nx-set-theme__name {
+  font-family: var(--font-label);
+  font-size: 12px;
+  letter-spacing: 0.04em;
+}
+.nx-set-alerts {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}

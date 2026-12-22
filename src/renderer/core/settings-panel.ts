@@ -17,6 +17,8 @@ import type { ChaosSettings, ImageSettings, SceneSettings, Settings } from '../.
 import { defaultSettings } from '../../shared/constants';
 import { el } from './dom';
 import {
+  ALERTS_CHANGED,
+  AUDIO_REACTIVE_CHANGED,
   CHAOS_CHANGED,
   IMAGES_CHANGED,
   LAYOUT_RESET,
@@ -26,6 +28,8 @@ import {
   USERNAME_CHANGED,
   emit
 } from './events';
+import { THEMES, normalizeTheme, setTheme } from './theme';
+import { formatPrice } from './format';
 
 /** Hard cap on user images (each is a small downscaled data URL). */
 const MAX_CUSTOM = 24;
@@ -38,6 +42,7 @@ const JPEG_QUALITY = 0.82;
 
 /** Module-level guard so only one modal exists at a time. */
 let openEl: HTMLElement | null = null;
+let closeOpenSettings: (() => void) | null = null;
 
 /** Maintainer credit shown in the About card. */
 const GH_HANDLE = 'beeswaxpat';
@@ -207,18 +212,15 @@ function downscale(file: File): Promise<string> {
   });
 }
 
-/** Open the SETTINGS modal. No-op (re-focus) if one is already open. */
+/** Open the SETTINGS modal. Re-focuses if one is already open. */
 export function openSettings(ctx: AppContext): void {
   if (typeof document === 'undefined') return;
-  // only one instance at a time: remove any stale/leftover modal first
-  if (openEl) {
-    try {
-      openEl.remove();
-    } catch {
-      /* ignore */
-    }
-    openEl = null;
+  if (openEl && openEl.isConnected) {
+    openEl.querySelector<HTMLElement>('.nx-set-close')?.focus();
+    return;
   }
+  closeOpenSettings?.();
+  const prevFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
 
   // --- DOM scaffold ----------------------------------------------------------
   const grid = el('div', { class: 'nx-set-grid' });
@@ -288,11 +290,13 @@ export function openSettings(ctx: AppContext): void {
     spellcheck: false,
     'aria-label': 'Callsign shown next to your chat messages'
   }) as HTMLInputElement;
-  nameInput.value = (ctx?.settings?.username ?? '').trim();
+  let lastSavedName = (ctx?.settings?.username ?? '').trim();
+  nameInput.value = lastSavedName;
   const nameNote = el('span', { class: 'nx-set-row__hint', text: 'Shown next to your messages. Enter to save.' });
   const saveName = async (): Promise<void> => {
     const next = nameInput.value.trim().slice(0, 24);
-    if (next === (ctx?.settings?.username ?? '').trim()) return;
+    if (next === lastSavedName) return;
+    lastSavedName = next;
     await persistPatch(ctx, { username: next });
     emit(USERNAME_CHANGED, { name: next });
     nameNote.textContent = next ? `Saved: ${next}` : 'Cleared. You will be asked for a callsign on your next send.';
@@ -367,6 +371,97 @@ export function openSettings(ctx: AppContext): void {
     toggleRow('Night City ULTRA', 'Synthwave inversion: violet sky, retro sun, neon grid street.', s0.ultraCity, (on) => setScenes({ ultraCity: on }))
   );
 
+  // --- APPEARANCE: Gemini Neon theme presets + audio-reactive sync -----------
+  let activeTheme = normalizeTheme(ctx?.settings?.theme);
+  const themeBtns: HTMLButtonElement[] = [];
+  const themeGrid = el(
+    'div',
+    { class: 'nx-set-themes' },
+    ...THEMES.map((th) => {
+      const btn = el(
+        'button',
+        {
+          class: `nx-set-theme${th.id === activeTheme ? ' is-active' : ''}`,
+          type: 'button',
+          title: th.sub
+        },
+        el('span', {
+          class: 'nx-set-theme__swatch',
+          style: `background: linear-gradient(135deg, ${th.swatchA}, ${th.swatchB});`
+        }),
+        el('span', { class: 'nx-set-theme__name', text: th.label })
+      ) as HTMLButtonElement;
+      btn.addEventListener('click', () => {
+        activeTheme = th.id;
+        themeBtns.forEach((b, i) => b.classList.toggle('is-active', THEMES[i].id === activeTheme));
+        void setTheme(ctx, th.id);
+      });
+      themeBtns.push(btn);
+      return btn;
+    })
+  );
+
+  const appearanceSection = el(
+    'section',
+    { class: 'nx-set-section' },
+    el('div', { class: 'nx-set-section-label', text: 'APPEARANCE' }),
+    el('div', { class: 'nx-set-hint', text: 'Pick a neon theme preset. Market pumps and dumps still dynamically shift accents.' }),
+    themeGrid,
+    toggleRow(
+      'Audio-reactive scenes',
+      'Jukebox FFT bass and highs pulse Night City neon signs, street grid and Globe HUD rings.',
+      ctx?.settings?.audioReactive !== false,
+      (on) => {
+        void persistPatch(ctx, { audioReactive: on }).then(() => emit(AUDIO_REACTIVE_CHANGED));
+      }
+    )
+  );
+
+  // --- PRICE ALERTS: manage active & triggered targets -----------------------
+  const alertsHost = el('div', { class: 'nx-set-alerts' });
+  function renderAlerts(): void {
+    alertsHost.replaceChildren();
+    const list = Array.isArray(ctx?.settings?.alerts) ? ctx.settings.alerts : [];
+    if (list.length === 0) {
+      alertsHost.append(
+        el('div', { class: 'nx-set-empty', text: 'No price alerts armed. Hover any asset row and click the bell icon.' })
+      );
+      return;
+    }
+    for (const a of list) {
+      const rm = el('button', { class: 'nx-set-btn', type: 'button', text: 'Remove' }) as HTMLButtonElement;
+      rm.addEventListener('click', () => {
+        const next = (ctx?.settings?.alerts ?? []).filter((x) => x.id !== a.id);
+        void persistPatch(ctx, { alerts: next }).then(() => {
+          emit(ALERTS_CHANGED);
+          renderAlerts();
+        });
+      });
+      const dirLabel = a.direction === 'above' ? 'ABOVE' : 'BELOW';
+      const stateText = a.triggered ? 'TRIGGERED' : 'ARMED';
+      alertsHost.append(
+        el(
+          'div',
+          { class: 'nx-set-row' },
+          el(
+            'span',
+            { class: 'nx-set-row__text' },
+            el('span', { class: 'nx-set-row__label', text: `${a.symbol} ${dirLabel} ${formatPrice(a.target)}` }),
+            el('span', { class: 'nx-set-row__hint', text: stateText })
+          ),
+          rm
+        )
+      );
+    }
+  }
+  renderAlerts();
+  const alertsSection = el(
+    'section',
+    { class: 'nx-set-section' },
+    el('div', { class: 'nx-set-section-label', text: 'PRICE ALERTS' }),
+    alertsHost
+  );
+
   // --- LAYOUT: resets ---------------------------------------------------------
   const layoutSection = el(
     'section',
@@ -382,7 +477,18 @@ export function openSettings(ctx: AppContext): void {
     })
   );
 
-  const body = el('div', { class: 'nx-set-body' }, commsSection, chaosSection, scenesSection, layoutSection, section, aboutSection);
+  const body = el(
+    'div',
+    { class: 'nx-set-body' },
+    appearanceSection,
+    commsSection,
+    alertsSection,
+    chaosSection,
+    scenesSection,
+    layoutSection,
+    section,
+    aboutSection
+  );
 
   const closeBtn = el('button', {
     class: 'nx-set-close',
@@ -403,30 +509,47 @@ export function openSettings(ctx: AppContext): void {
 
   // --- close wiring ----------------------------------------------------------
   const onKey = (e: KeyboardEvent): void => {
-    if (e.key === 'Escape') close();
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      close();
+    }
+  };
+  const onAlertsChanged = (): void => {
+    if (backdrop.isConnected) renderAlerts();
   };
   function close(): void {
     window.removeEventListener('keydown', onKey);
+    window.removeEventListener(ALERTS_CHANGED, onAlertsChanged);
     try {
       backdrop.remove();
     } catch {
       /* ignore */
     }
     if (openEl === backdrop) openEl = null;
+    if (closeOpenSettings === close) closeOpenSettings = null;
+    if (prevFocus && prevFocus.isConnected) {
+      try {
+        prevFocus.focus();
+      } catch {
+        /* ignore */
+      }
+    }
   }
 
   closeBtn.addEventListener('click', close);
-  backdrop.addEventListener('click', (e) => {
+  backdrop.addEventListener('mousedown', (e) => {
     if (e.target === backdrop) close();
   });
   window.addEventListener('keydown', onKey);
+  window.addEventListener(ALERTS_CHANGED, onAlertsChanged);
 
   // --- render the custom-image grid from current settings --------------------
   function renderGrid(): void {
     const { custom } = readImages(ctx);
     grid.replaceChildren();
     emptyLine.style.display = custom.length ? 'none' : '';
-    custom.forEach((src, idx) => {
+    custom.forEach((src) => {
       const img = el('img', { alt: '', decoding: 'async' }) as HTMLImageElement;
       img.src = src;
       const rm = el('button', {
@@ -434,12 +557,16 @@ export function openSettings(ctx: AppContext): void {
         type: 'button',
         title: 'Remove image',
         'aria-label': 'Remove image'
-      }, '✕');
+      }, '✕') as HTMLButtonElement;
       rm.addEventListener('click', async () => {
+        rm.disabled = true;
         const cur = readImages(ctx);
-        cur.custom.splice(idx, 1);
-        await persist(ctx, cur);
-        renderGrid();
+        const pos = cur.custom.indexOf(src);
+        if (pos >= 0) {
+          cur.custom.splice(pos, 1);
+          await persist(ctx, cur);
+        }
+        if (backdrop.isConnected) renderGrid();
       });
       grid.append(el('div', { class: 'nx-set-thumb' }, img, rm));
     });
@@ -456,13 +583,13 @@ export function openSettings(ctx: AppContext): void {
     note.textContent = 'Processing images...';
     addBtn.disabled = true;
 
-    const cur = readImages(ctx);
-    let added = 0;
+    const freshItems: string[] = [];
     let skipped = 0;
     let capped = false;
+    const roomLeft = Math.max(0, MAX_CUSTOM - readImages(ctx).custom.length);
 
     for (const file of files) {
-      if (cur.custom.length >= MAX_CUSTOM) {
+      if (freshItems.length >= roomLeft) {
         capped = true;
         break;
       }
@@ -472,19 +599,26 @@ export function openSettings(ctx: AppContext): void {
       }
       try {
         const small = await downscale(file);
-        cur.custom.push(small);
-        added++;
+        freshItems.push(small);
       } catch {
         skipped++;
       }
     }
-    // if we stopped on the cap, there were still more files queued behind it
-    if (capped || cur.custom.length >= MAX_CUSTOM) {
-      const remaining = files.length - added - skipped;
-      if (remaining > 0) capped = true;
-    }
 
-    if (added > 0) await persist(ctx, cur);
+    let added = 0;
+    if (freshItems.length > 0) {
+      // Re-read fresh images immediately before persisting so concurrent deletes aren't resurrected.
+      const cur = readImages(ctx);
+      const allowed = Math.max(0, MAX_CUSTOM - cur.custom.length);
+      const toAdd = freshItems.slice(0, allowed);
+      if (toAdd.length < freshItems.length) capped = true;
+      if (toAdd.length > 0) {
+        cur.custom.push(...toAdd);
+        added = toAdd.length;
+        await persist(ctx, cur);
+      }
+    }
+    if (!backdrop.isConnected) return;
 
     addBtn.disabled = false;
     renderGrid();
@@ -506,4 +640,6 @@ export function openSettings(ctx: AppContext): void {
   renderGrid();
   document.body.appendChild(backdrop);
   openEl = backdrop;
+  closeOpenSettings = close;
+  (closeBtn as HTMLButtonElement).focus();
 }

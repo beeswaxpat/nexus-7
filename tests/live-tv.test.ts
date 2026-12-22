@@ -114,6 +114,10 @@ describe('toWatchUrl', () => {
     expect(toWatchUrl(CH)).toBe(`https://www.youtube.com/channel/${CH}/live`);
   });
 
+  it('bare @handle -> /@handle/live', () => {
+    expect(toWatchUrl('@YahooFinance')).toBe('https://www.youtube.com/@YahooFinance/live');
+  });
+
   it('an embed video url -> its watch url', () => {
     expect(toWatchUrl('https://www.youtube.com/embed/KQp-e_XQnDE')).toBe(
       'https://www.youtube.com/watch?v=KQp-e_XQnDE'

@@ -35,54 +35,85 @@
   color: var(--accent);
   text-shadow: 0 0 10px color-mix(in srgb, var(--accent) 45%, transparent);
 }
-/* Animated neon/lava wordmark. Sits where the old sub text was (same size band),
-   so the bar height is unaffected. A hot multi-stop gradient is clipped to the
-   glyphs and scrolled for a flowing-lava look; a separate keyframe pulses the
-   neon glow. Both freeze under prefers-reduced-motion. Hyphen, never an em-dash. */
-.titlebar__fable {
-  font-family: var(--font-label);
-  font-size: 10px;
+/* Animated Gemini Neon prismatic plasma wordmark. Electric cyan -> hyper violet
+   -> hot magenta -> ice white shimmer with pulsing holographic glow. */
+.titlebar__neon {
+  font-family: var(--font-display);
+  font-size: 9.5px;
   line-height: 1;
-  letter-spacing: 0.16em;
+  letter-spacing: 0.2em;
   text-transform: uppercase;
-  font-weight: 700;
-  /* Flowing hot gradient clipped to the text. 300% wide so the scroll has room. */
+  font-weight: 800;
+  padding: 2px 7px;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--neon-violet) 45%, var(--accent));
+  background-color: color-mix(in srgb, var(--accent) 8%, transparent);
   background-image: linear-gradient(
     90deg,
-    #ff2d2d 0%,
-    #ff7a18 25%,
-    #ffd24a 50%,
-    #ff7a18 75%,
-    #ff2d2d 100%
+    #00f0ff 0%,
+    #a855f7 26%,
+    #ff2bd6 50%,
+    #e8f8ff 64%,
+    #00f0ff 100%
   );
-  background-size: 300% 100%;
+  background-size: 280% 100%;
   background-position: 0% 50%;
   -webkit-background-clip: text;
   background-clip: text;
   -webkit-text-fill-color: transparent;
   color: transparent;
-  /* Pulsing neon glow via drop-shadow (works with the clipped-text fill). */
-  animation: titlebar-fable-flow 6s ease-in-out infinite,
-             titlebar-fable-glow 2.4s ease-in-out infinite;
+  box-shadow:
+    inset 0 0 8px color-mix(in srgb, var(--neon-violet) 24%, transparent),
+    0 0 10px color-mix(in srgb, var(--accent) 22%, transparent);
+  animation: titlebar-neon-flow 5.2s ease-in-out infinite,
+             titlebar-neon-glow 2.6s ease-in-out infinite;
 }
 
-@keyframes titlebar-fable-flow {
+@keyframes titlebar-neon-flow {
   0%   { background-position: 0% 50%; }
   50%  { background-position: 100% 50%; }
   100% { background-position: 0% 50%; }
 }
-@keyframes titlebar-fable-glow {
-  0%, 100% { filter: drop-shadow(0 0 3px rgba(255, 122, 24, 0.55)); }
-  50%      { filter: drop-shadow(0 0 7px rgba(255, 210, 74, 0.85)); }
+@keyframes titlebar-neon-glow {
+  0%, 100% { filter: drop-shadow(0 0 4px rgba(0, 240, 255, 0.55)); }
+  50%      { filter: drop-shadow(0 0 8px rgba(255, 43, 214, 0.78)); }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .titlebar__fable {
-    /* Freeze: static gradient frame + static glow, no movement. */
+  .titlebar__neon {
     animation: none;
-    background-position: 50% 50%;
-    filter: drop-shadow(0 0 4px rgba(255, 122, 24, 0.7));
+    background-position: 35% 50%;
+    filter: drop-shadow(0 0 4px rgba(0, 240, 255, 0.6));
   }
+}
+
+.titlebar__cmd {
+  align-self: center;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 20px;
+  padding: 0 8px;
+  margin-right: 6px;
+  border-radius: 5px;
+  border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--border));
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  color: var(--text-dim);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  letter-spacing: 0.12em;
+  cursor: pointer;
+  transition: border-color 140ms ease, color 140ms ease, background 140ms ease, box-shadow 140ms ease;
+}
+.titlebar__cmd:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  box-shadow: 0 0 10px var(--glow-soft);
+}
+.titlebar__cmd-icon {
+  color: var(--accent);
+  font-size: 10px;
 }
 
 /* source-health LEDs: five tiny dots, hover for the source name + last update.

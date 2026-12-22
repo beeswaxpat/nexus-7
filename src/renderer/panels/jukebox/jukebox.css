@@ -151,10 +151,20 @@
 }
 .jukebox__now-genre {
   font-family: var(--font-label);
-  font-size: 11px;
+  font-size: 10px;
   letter-spacing: 0.1em;
   text-transform: uppercase;
   color: var(--text-faint);
+}
+.jukebox__now-track {
+  margin-top: 2px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: color-mix(in srgb, var(--accent) 75%, var(--text));
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-height: 12px;
 }
 
 /* ON AIR lamp: dark until .is-playing lights + blinks it */
@@ -186,46 +196,24 @@
   71%, 100% { opacity: 0.55; }
 }
 
-/* ------------------------------------------------------------- the equalizer */
-.jukebox__eq {
-  display: flex;
-  align-items: flex-end;
-  justify-content: center;
-  gap: 4px;
-  height: 34px;
-  padding: 0 6px;
+/* ------------------------------------------------------------- FFT spectrum */
+.jukebox__eq-wrap {
+  height: 36px;
+  padding: 2px 4px;
   flex: 0 0 auto;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--accent) 18%, var(--border));
+  background: rgba(3, 5, 14, 0.55);
 }
-.jukebox__eq-bar {
-  flex: 1 1 0;
-  max-width: 14px;
-  height: 12%;
-  border-radius: 2px 2px 0 0;
-  background: linear-gradient(
-    to top,
-    color-mix(in srgb, var(--accent) 80%, transparent),
-    color-mix(in srgb, var(--accent-2) 80%, transparent)
-  );
-  box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 45%, transparent);
-  opacity: 0.35;
-  transition: opacity 300ms ease;
-}
-.jukebox.is-playing .jukebox__eq-bar {
-  opacity: 1;
-  animation-name: jukebox-eq;
-  animation-timing-function: ease-in-out;
-  animation-iteration-count: infinite;
-  /* per-bar delay/duration set inline by jukebox.ts so the bars de-sync */
-}
-@keyframes jukebox-eq {
-  0%, 100% { height: 14%; }
-  35% { height: 92%; }
-  60% { height: 38%; }
-  80% { height: 70%; }
+.jukebox__eq-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
 }
 @media (prefers-reduced-motion: reduce) {
-  .jukebox.is-playing .jukebox__eq-bar { animation: none; height: 40%; }
-  .jukebox.is-playing .jukebox__disc { animation-duration: 8s; }
+  .jukebox.is-playing .jukebox__disc,
+  .jukebox.is-playing .jukebox__onair,
+  .jukebox.is-playing .jukebox__play { animation: none; }
 }
 
 /* ---------------------------------------------------------------- transport */

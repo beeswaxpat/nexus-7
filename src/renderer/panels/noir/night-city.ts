@@ -25,6 +25,8 @@ import type { AppContext } from '../../app-context';
 import type { AssetQuote } from '../../../shared/types';
 import { el, mount } from '../../core/dom';
 import { findCenterQuote } from '../../core/center';
+import { formatPrice } from '../../core/format';
+import { reactiveBass, reactiveHigh } from '../../core/audio-bus';
 
 // ----------------------------------------------------------------- scene types
 
@@ -219,6 +221,7 @@ function buildSkyline(
   const wMin = [10, 16, 24][depth];
   const wMax = [26, 42, 64][depth];
 
+  if (w < 4 || horizonY < 8) return layer;
   let x = -rand(0, 12);
   while (x < w + 8) {
     const bw = rand(wMin, wMax);
@@ -350,6 +353,8 @@ function mountScene(canvas: HTMLCanvasElement, ctx?: AppContext): () => void {
   let dumpActive = false;
   /** Featured asset 24h % change; a falling market brews the lightning storm. */
   let centerChange = 0;
+  let centerSym = 'BTC';
+  let centerPriceText = '$...';
   const introAt = rand(6, 10); // guaranteed early sighting, once per session
   let introDone = false;
   let nextMoonAt = Infinity;
@@ -362,6 +367,10 @@ function mountScene(canvas: HTMLCanvasElement, ctx?: AppContext): () => void {
     const center = findCenterQuote(lastCrypto, lastStocks);
     const cch = center?.change24h;
     centerChange = typeof cch === 'number' && Number.isFinite(cch) ? cch : 0;
+    if (center?.symbol) centerSym = center.symbol.toUpperCase();
+    if (center?.price != null && Number.isFinite(center.price)) {
+      centerPriceText = formatPrice(center.price);
+    }
     const watch: Array<AssetQuote | null> = [center];
     if (Array.isArray(lastStocks)) {
       watch.push(
@@ -527,15 +536,17 @@ function mountScene(canvas: HTMLCanvasElement, ctx?: AppContext): () => void {
     }
 
     // the retro sun: gold at the top melting into hot pink, sliced by widening
-    // horizontal gaps across the lower half (drawn as 1.5px disc rows)
+    // horizontal gaps across the lower half (drawn as 1.5px disc rows), pulsing with Jukebox bass
+    const bass = reducedMotion ? 0 : reactiveBass();
     const mx = w * 0.76;
     const my = horizonY * 0.26;
-    const mr = Math.max(16, Math.min(w, h) * 0.095);
-    const halo = g!.createRadialGradient(mx, my, mr * 0.4, mx, my, mr * 3.4);
-    halo.addColorStop(0, 'rgba(255, 80, 175, 0.22)');
+    const mr = Math.max(16, Math.min(w, h) * 0.095) * (1 + bass * 0.08);
+    const haloR = mr * (3.4 + bass * 1.1);
+    const halo = g!.createRadialGradient(mx, my, mr * 0.4, mx, my, haloR);
+    halo.addColorStop(0, `rgba(255, 80, 175, ${(0.22 + bass * 0.16).toFixed(3)})`);
     halo.addColorStop(1, 'rgba(255, 80, 175, 0)');
     g!.fillStyle = halo;
-    g!.fillRect(mx - mr * 3.4, my - mr * 3.4, mr * 6.8, mr * 6.8);
+    g!.fillRect(mx - haloR, my - haloR, haloR * 2, haloR * 2);
     for (let yy = -mr; yy < mr; yy += 1.5) {
       const frac = (yy + mr) / (2 * mr); // 0 top .. 1 bottom
       if (frac > 0.5) {
@@ -553,10 +564,12 @@ function mountScene(canvas: HTMLCanvasElement, ctx?: AppContext): () => void {
   }
 
   function drawFog(yFrac: number, alpha: number, speed: number, phase: number): void {
+    if (w < 4) return;
     const y = horizonY * yFrac;
     const bandH = h * 0.07;
-    const off = ((t * speed + phase) % (w * 2)) - w;
-    for (const ox of [off, off + w * 2]) {
+    const span = w * 2;
+    const off = ((((t * speed + phase) % span) + span) % span) - w;
+    for (const ox of [off, off + span]) {
       const fog = g!.createLinearGradient(0, y - bandH, 0, y + bandH);
       fog.addColorStop(0, 'rgba(70, 90, 130, 0)');
       fog.addColorStop(0.5, `rgba(70, 90, 130, ${alpha})`);
@@ -566,26 +579,169 @@ function mountScene(canvas: HTMLCanvasElement, ctx?: AppContext): () => void {
     }
   }
 
-  function drawSearchlight(): void {
-    const angle = -Math.PI / 2 + Math.sin(t * 0.21) * 0.55; // slow sweep
-    const sx = searchBase;
-    const sy = horizonY * 0.995;
-    const len = h * 1.15;
-    const half = 0.045; // beam half-angle
-    const ex = sx + Math.cos(angle) * len;
-    const ey = sy + Math.sin(angle) * len;
-    const grad = g!.createLinearGradient(sx, sy, ex, ey);
-    grad.addColorStop(0, 'rgba(190, 220, 255, 0.10)');
-    grad.addColorStop(1, 'rgba(190, 220, 255, 0)');
+  /** Distant towering dystopian megastructure pyramid (arcology) in the haze. */
+  function drawArcology(): void {
+    const baseW = Math.min(w * 0.42, 220);
+    const topW = baseW * 0.24;
+    const archH = horizonY * 0.76;
+    const ax = w * 0.34;
+    const topY = horizonY - archH;
+
     g!.save();
-    g!.globalCompositeOperation = 'lighter';
-    g!.fillStyle = grad;
+    // Dark sloped megastructure silhouette
+    const body = g!.createLinearGradient(ax, topY, ax, horizonY);
+    body.addColorStop(0, ultraCity ? 'rgba(24, 8, 46, 0.92)' : 'rgba(8, 12, 28, 0.92)');
+    body.addColorStop(1, ultraCity ? 'rgba(14, 4, 28, 0.98)' : 'rgba(4, 7, 16, 0.98)');
+    g!.fillStyle = body;
     g!.beginPath();
-    g!.moveTo(sx, sy);
-    g!.lineTo(sx + Math.cos(angle - half) * len, sy + Math.sin(angle - half) * len);
-    g!.lineTo(sx + Math.cos(angle + half) * len, sy + Math.sin(angle + half) * len);
+    g!.moveTo(ax - baseW / 2, horizonY);
+    g!.lineTo(ax - topW / 2, topY);
+    g!.lineTo(ax + topW / 2, topY);
+    g!.lineTo(ax + baseW / 2, horizonY);
     g!.closePath();
     g!.fill();
+
+    // Glowing diagonal structural edge lights + horizontal tier bands
+    const bass = reactiveBass();
+    g!.globalCompositeOperation = 'lighter';
+    g!.strokeStyle = withAlpha(accent, 0.24 + bass * 0.22);
+    g!.lineWidth = 1.1;
+    g!.beginPath();
+    g!.moveTo(ax - baseW / 2, horizonY);
+    g!.lineTo(ax - topW / 2, topY);
+    g!.lineTo(ax + topW / 2, topY);
+    g!.lineTo(ax + baseW / 2, horizonY);
+    g!.stroke();
+
+    // Tier light strips across the facade
+    g!.strokeStyle = withAlpha(accent2, 0.14 + bass * 0.18);
+    g!.lineWidth = 0.9;
+    for (let k = 1; k <= 5; k++) {
+      const f = k / 6;
+      const ly = topY + archH * f;
+      const halfSpan = (topW + (baseW - topW) * f) * 0.44;
+      g!.beginPath();
+      g!.moveTo(ax - halfSpan, ly);
+      g!.lineTo(ax + halfSpan, ly);
+      g!.stroke();
+    }
+
+    // Twin crown beacons
+    const pulse = 0.4 + 0.6 * (0.5 + 0.5 * Math.sin(t * 2.1));
+    g!.fillStyle = withAlpha('#ff3b6b', pulse);
+    g!.fillRect(ax - topW / 2 - 1, topY - 3, 2, 2);
+    g!.fillRect(ax + topW / 2 - 1, topY - 3, 2, 2);
+    g!.restore();
+  }
+
+  /**
+   * Live holographic neon billboard projected above the foreground skyline,
+   * displaying the live featured asset symbol, price and 24h change with scanline
+   * shimmer and audio-reactive glow.
+   */
+  function drawHoloBillboard(): void {
+    if (w < 190 || h < 140) return;
+    const bass = reducedMotion ? 0 : reactiveBass();
+    const high = reducedMotion ? 0 : reactiveHigh();
+    const chgColor = centerChange >= 0 ? '#22ffaa' : '#ff3b6b';
+    const chgText = `${centerChange >= 0 ? '+' : ''}${centerChange.toFixed(2)}%`;
+
+    g!.save();
+    g!.font = '12px "Share Tech Mono", monospace';
+    const priceW = g!.measureText(centerPriceText).width;
+    g!.font = '10px "Share Tech Mono", monospace';
+    const chgW = g!.measureText(chgText).width;
+
+    const bx = Math.round(w * 0.06);
+    const sunClearMax = Math.max(118, Math.round(w * 0.76 - Math.max(16, Math.min(w, h) * 0.095) * 1.15 - bx));
+    const needed = Math.ceil(priceW + chgW + 24);
+    const bw = Math.min(sunClearMax, Math.max(126, needed));
+    const bh = 38;
+    const by = Math.round(horizonY * 0.27);
+    const jitter = !reducedMotion && Math.sin(t * 29) * Math.sin(t * 1.7) > 0.96 ? (Math.random() - 0.5) * 2.5 : 0;
+    const x = bx + jitter;
+    const y = by;
+
+    g!.globalCompositeOperation = 'lighter';
+
+    // Upward hologram emitter cone from rooftop below
+    const beam = g!.createLinearGradient(x + bw / 2, y + bh + 22, x + bw / 2, y + bh);
+    beam.addColorStop(0, withAlpha(accent, 0.22 + bass * 0.15));
+    beam.addColorStop(1, withAlpha(accent, 0.03));
+    g!.fillStyle = beam;
+    g!.beginPath();
+    g!.moveTo(x + bw * 0.44, y + bh + 24);
+    g!.lineTo(x + bw * 0.56, y + bh + 24);
+    g!.lineTo(x + bw, y + bh);
+    g!.lineTo(x, y + bh);
+    g!.closePath();
+    g!.fill();
+
+    // Translucent holo-glass screen + glowing corner frame
+    g!.globalCompositeOperation = 'source-over';
+    g!.fillStyle = `rgba(6, 10, 24, ${(0.68 + bass * 0.1).toFixed(2)})`;
+    g!.fillRect(x, y, bw, bh);
+
+    g!.globalCompositeOperation = 'lighter';
+    g!.strokeStyle = withAlpha(accent, 0.55 + bass * 0.3);
+    g!.lineWidth = 1;
+    g!.strokeRect(x + 0.5, y + 0.5, bw - 1, bh - 1);
+
+    // Subtle internal horizontal scanlines
+    g!.fillStyle = withAlpha(accent, 0.08 + high * 0.06);
+    for (let sy = y + 2; sy < y + bh - 2; sy += 4) {
+      g!.fillRect(x + 2, sy, bw - 4, 1);
+    }
+
+    // Live ticker readout clipped cleanly inside hologram frame
+    g!.globalCompositeOperation = 'source-over';
+    g!.beginPath();
+    g!.rect(x + 3, y + 2, bw - 6, bh - 4);
+    g!.clip();
+    g!.textBaseline = 'top';
+    g!.font = 'bold 9px "Orbitron", monospace';
+    g!.fillStyle = accent;
+    g!.fillText(`${centerSym} // LIVE`, x + 7, y + 5, bw - 14);
+
+    g!.font = '12px "Share Tech Mono", monospace';
+    g!.fillStyle = '#eef8ff';
+    const showChg = bw >= priceW + chgW + 18;
+    g!.fillText(centerPriceText, x + 7, y + 18, showChg ? bw - chgW - 18 : bw - 14);
+
+    if (showChg) {
+      g!.font = '10px "Share Tech Mono", monospace';
+      g!.fillStyle = chgColor;
+      g!.fillText(chgText, x + bw - chgW - 7, y + 20);
+    }
+
+    g!.restore();
+  }
+
+  function drawSearchlight(): void {
+    const bass = reactiveBass();
+    const beams = [
+      { sx: searchBase, angle: -Math.PI / 2 + Math.sin(t * 0.21) * 0.55, color: '190, 220, 255' },
+      { sx: w - searchBase, angle: -Math.PI / 2 - Math.cos(t * 0.17) * 0.48, color: ultraCity ? '255, 110, 230' : '110, 235, 255' }
+    ];
+    const sy = horizonY * 0.995;
+    const len = h * 1.15;
+    const half = 0.042;
+    g!.save();
+    g!.globalCompositeOperation = 'lighter';
+    for (const b of beams) {
+      const ex = b.sx + Math.cos(b.angle) * len;
+      const ey = sy + Math.sin(b.angle) * len;
+      const grad = g!.createLinearGradient(b.sx, sy, ex, ey);
+      grad.addColorStop(0, `rgba(${b.color}, ${(0.09 + bass * 0.07).toFixed(3)})`);
+      grad.addColorStop(1, `rgba(${b.color}, 0)`);
+      g!.fillStyle = grad;
+      g!.beginPath();
+      g!.moveTo(b.sx, sy);
+      g!.lineTo(b.sx + Math.cos(b.angle - half) * len, sy + Math.sin(b.angle - half) * len);
+      g!.lineTo(b.sx + Math.cos(b.angle + half) * len, sy + Math.sin(b.angle + half) * len);
+      g!.closePath();
+      g!.fill();
+    }
     g!.restore();
   }
 
@@ -1155,9 +1311,10 @@ function mountScene(canvas: HTMLCanvasElement, ctx?: AppContext): () => void {
         g!.fillRect(lw.x, lw.y, lw.w, lw.h);
       }
     }
-    // neon signs: breathe, and the buzzy ones cut out hard at pseudo-random
+    // neon signs: breathe + pulse to Jukebox bass, and the buzzy ones cut out hard
+    const bass = reactiveBass();
     for (const sign of layer.signs) {
-      const breathe = 0.62 + 0.25 * Math.sin(t * 1.7 + sign.phase);
+      const breathe = 0.62 + 0.25 * Math.sin(t * 1.7 + sign.phase) + bass * 0.32;
       let a = breathe;
       if (sign.buzzy) {
         const buzz = Math.sin(t * 13 + sign.phase) * Math.sin(t * 0.47 + sign.phase * 2);
@@ -1166,10 +1323,11 @@ function mountScene(canvas: HTMLCanvasElement, ctx?: AppContext): () => void {
       const c = signColor(sign.color);
       g!.save();
       g!.shadowColor = withAlpha(c, Math.min(1, a));
-      g!.shadowBlur = 9;
+      g!.shadowBlur = 9 + bass * 8;
       g!.fillStyle = withAlpha(c, Math.min(1, a));
       g!.fillRect(sign.x, sign.y, sign.w, sign.h);
-      // segment gaps make a bar read as lettering
+      // Reset shadowBlur before dark segment cutouts so cutouts stay razor-sharp.
+      g!.shadowBlur = 0;
       g!.fillStyle = 'rgba(4, 6, 14, 0.9)';
       if (sign.vertical) {
         for (let yy = sign.y + 4; yy < sign.y + sign.h - 2; yy += 7) {
@@ -1205,16 +1363,17 @@ function mountScene(canvas: HTMLCanvasElement, ctx?: AppContext): () => void {
     g!.fillStyle = floor;
     g!.fillRect(0, horizonY, w, streetH);
 
+    const bass = reactiveBass();
     g!.save();
     g!.globalCompositeOperation = 'lighter';
-    // hot horizon edge
+    // hot horizon edge (pulses with Jukebox bass)
     g!.shadowColor = 'rgba(255, 61, 240, 0.9)';
-    g!.shadowBlur = 8;
-    g!.fillStyle = 'rgba(255, 61, 240, 0.55)';
-    g!.fillRect(0, horizonY, w, 1.4);
+    g!.shadowBlur = 8 + bass * 10;
+    g!.fillStyle = `rgba(255, 61, 240, ${(0.55 + bass * 0.35).toFixed(2)})`;
+    g!.fillRect(0, horizonY, w, 1.4 + bass * 1.2);
     g!.shadowBlur = 0;
 
-    g!.strokeStyle = 'rgba(255, 61, 240, 0.55)';
+    g!.strokeStyle = `rgba(255, 61, 240, ${(0.55 + bass * 0.3).toFixed(2)})`;
     g!.lineWidth = 1;
     // horizontal lines accelerate toward the viewer (perspective scroll)
     const phase = (t * 0.45) % 1;
@@ -1513,6 +1672,7 @@ function mountScene(canvas: HTMLCanvasElement, ctx?: AppContext): () => void {
     // off-world ships ride the upper sky band; drawn here so every skyline layer
     // paints over them and the towers occlude their crossing (depth)
     drawAlienShips(dt);
+    drawArcology();
     if (layers[0]) {
       g!.filter = layerFilter;
       g!.drawImage(layers[0].canvas, 0, 0, w, horizonY);
@@ -1533,6 +1693,7 @@ function mountScene(canvas: HTMLCanvasElement, ctx?: AppContext): () => void {
       g!.filter = 'none';
       drawLayerExtras(layers[2]);
     }
+    drawHoloBillboard();
     drawRockets(dt);
     drawFireworks(dt);
     drawFog(0.93, 0.07, -3.4, w);
@@ -1578,11 +1739,36 @@ function mountScene(canvas: HTMLCanvasElement, ctx?: AppContext): () => void {
     ro.observe(canvas);
   }
 
+  // Interactive Night City: click sky to detonate neon fireworks; Shift+Click for lightning!
+  const onCanvasClick = (e: MouseEvent): void => {
+    if (reducedMotion) return;
+    const rect = canvas.getBoundingClientRect();
+    const cxClick = e.clientX - rect.left;
+    const cyClick = e.clientY - rect.top;
+    if (e.shiftKey) {
+      spawnBolt();
+      return;
+    }
+    const hues: Array<FwShell['hue']> = ['accent', 'accent2', 'amber', 'gold', 'white'];
+    burst({
+      x: cxClick,
+      y: Math.min(horizonY * 0.72, cyClick),
+      vx: 0,
+      vy: 0,
+      born: t,
+      fuse: 0,
+      hue: hues[Math.floor(Math.random() * hues.length)],
+      power: 0.75
+    });
+  };
+  canvas.addEventListener('click', onCanvasClick);
+
   resize(); // immediate first build at mount
   start();
 
   return () => {
     stop();
+    canvas.removeEventListener('click', onCanvasClick);
     window.clearInterval(themeId);
     if (resizeTimer !== null) {
       window.clearTimeout(resizeTimer);

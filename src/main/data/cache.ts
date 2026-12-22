@@ -72,14 +72,24 @@ export const cache = {
   getCandles(): Candle[] {
     return state.candles;
   },
-  /** Upsert a single live candle (replace by time, else append, keep sorted). */
+  /** Upsert a single live candle (merge OHLCV by time, else append, cap at 500 bars). */
   upsertCandle(c: Candle): void {
     const arr = state.candles;
     const idx = arr.findIndex((x) => x.time === c.time);
-    if (idx >= 0) arr[idx] = c;
-    else {
+    if (idx >= 0) {
+      const prev = arr[idx];
+      arr[idx] = {
+        time: c.time,
+        open: prev.open,
+        high: Math.max(prev.high, c.high),
+        low: Math.min(prev.low, c.low),
+        close: c.close,
+        volume: c.volume ?? prev.volume
+      };
+    } else {
       arr.push(c);
       arr.sort((a, b) => a.time - b.time);
+      if (arr.length > 500) arr.splice(0, arr.length - 500);
     }
   },
   setStatus(s: SourceStatus): void {

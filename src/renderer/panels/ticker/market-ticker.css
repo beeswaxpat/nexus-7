@@ -59,6 +59,13 @@
   color: var(--down);
   text-shadow: 0 0 8px color-mix(in srgb, var(--down) 45%, transparent);
 }
+.ticker__item--pick {
+  cursor: pointer;
+  transition: background 120ms ease;
+}
+.ticker__item--pick:hover {
+  background: color-mix(in srgb, var(--accent) 12%, transparent);
+}
 
 /* empty / pre-data state: faint, non-animated, never collapses the bar height */
 .ticker__empty {

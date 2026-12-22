@@ -95,6 +95,21 @@ import { findCenterQuote } from '../../core/center';
 import { LAND } from './land-data';
 import { CITIES } from './city-data';
 import { createStarfield } from './starfield';
+import {
+  HUB_META,
+  refreshHubStatuses,
+  drawAuroras,
+  drawRadarSweep,
+  drawHubSpires,
+  drawReticle,
+  drawSolarComet,
+  drawSingularity,
+  drawBraneConduits,
+  type HubStatus,
+  type ReticleTarget
+} from './globe-neon';
+import { reactiveBass, reactiveHigh } from '../../core/audio-bus';
+import { GLOBE_COMMAND } from '../../core/events';
 import type { SatElement } from '../../../shared/types';
 import type { SatConst, SatState } from '../../core/orbits';
 import { deriveConst, gmstRad, propagate, telemetry } from '../../core/orbits';
@@ -441,8 +456,8 @@ const HOLO_WASH_ALPHA = 0.06;
 /** Prebuilt HUD stroke strings (alpha rides globalAlpha, color is fixed cyan). */
 const HUD_STROKE = rgba(HOLO_RGB[0], HOLO_RGB[1], HOLO_RGB[2], 1);
 const HUD_STROKE_TEAL = rgba(HOLO_TEAL_RGB[0], HOLO_TEAL_RGB[1], HOLO_TEAL_RGB[2], 1);
-/** Cached 9px mono font string for the few static labels (ISS + planets). */
-const HOLO_LABEL_FONT = '9px var(--font-mono, monospace)';
+/** Cached 9px mono font string (Canvas 2D does not parse CSS var()). */
+const HOLO_LABEL_FONT = '9px "Share Tech Mono", ui-monospace, monospace';
 
 // --- B4: zoom system (round 14: ladder extended; stage-2: 8 regimes) ---
 // E (Earth) C (cislunar) S (solar) G (Milky Way) X (Local Group) U (universe)
@@ -451,11 +466,11 @@ const HOLO_LABEL_FONT = '9px var(--font-mono, monospace)';
 // mouse notches end to end (RZ1). U and everything below it are unchanged; M and P
 // slot in below U as the two deepest regimes.
 const ZOOM_MIN = 0;
-const ZOOM_MAX = 6.2; // P terminal: aP hits 1 at z=5.85, small dwell room past it
+const ZOOM_MAX = 7.1; // K terminal (Singularity): aK hits 1 at z=6.55, dwell room past it
 const ZOOM_TAU = 0.22;
 const ZOOM_WHEEL_STEP = 0.0016;
 
-type Regime = 'E' | 'C' | 'S' | 'G' | 'X' | 'U' | 'M' | 'P';
+type Regime = 'E' | 'C' | 'S' | 'G' | 'X' | 'U' | 'M' | 'P' | 'K';
 
 // --- B5: cislunar regime ---
 /** Mean Earth radius in km (matches orbits.ts R_EARTH). */
@@ -570,6 +585,8 @@ const CHROME_M_TAG = 'MULTIVERSE // BUBBLE NUCLEATION';
 const CHROME_M_TELEM = 'FALSE VACUUM // UNIVERSES MERGING';
 const CHROME_P_TAG = 'DIMENSIONAL PLANES // STACKED BRANES';
 const CHROME_P_TELEM = 'HILBERT MANIFOLD // ORTHOGONAL REALITIES';
+const CHROME_K_TAG = 'EVENT HORIZON // KERR SINGULARITY';
+const CHROME_K_TELEM = 'PHOTON SPHERE // RELATIVISTIC DOPPLER BEAM';
 
 // --- ROUND 15: awe pass constants ------------------------------------------
 /** Land dot limb-darkening buckets on view-z (brightness index 0..3). */
@@ -597,7 +614,8 @@ const LADDER: Array<{ z: number; reg: Regime; label: string }> = [
   { z: 3.6, reg: 'X', label: 'LOCAL GROUP' },
   { z: 4.5, reg: 'U', label: 'UNIVERSE' },
   { z: 5.3, reg: 'M', label: 'MULTIVERSE' },
-  { z: 6.0, reg: 'P', label: 'BRANES' }
+  { z: 6.0, reg: 'P', label: 'BRANES' },
+  { z: 6.85, reg: 'K', label: 'SINGULARITY' }
 ];
 /**
  * Scale readout anchors: zoom -> log10(field width in meters), piecewise linear.
@@ -865,15 +883,23 @@ export function mountGlobe(container: HTMLElement, ctx: AppContext): void {
   const bezel = el('div', { class: 'globe__bezel', 'aria-hidden': 'true' });
   const glass = el('div', { class: 'globe__glass', 'aria-hidden': 'true' });
   const telem = el('span', { class: 'globe__telem-label', text: 'ISS // SYNC' });
+  const tourBtn = el('button', {
+    class: 'globe__tour-btn',
+    type: 'button',
+    title: 'Autopilot cosmic tour through all 9 phases',
+    'aria-label': 'Toggle Cosmic Tour',
+    text: '▶ TOUR'
+  }) as HTMLButtonElement;
   const lip = el(
     'div',
-    { class: 'globe__lip', 'aria-hidden': 'true' },
+    { class: 'globe__lip' },
     el(
       'div',
-      { class: 'globe__telem' },
+      { class: 'globe__telem', 'aria-hidden': 'true' },
       el('span', { class: 'globe__telem-dot' }),
       telem
-    )
+    ),
+    tourBtn
   );
   host.append(bezel, glass, lip);
   mount(container, host);
@@ -970,8 +996,61 @@ export function mountGlobe(container: HTMLElement, ctx: AppContext): void {
   let aX = 0; // Local Group band
   let aU = 0; // observable-universe band
   let aM = 0; // multiverse band (merging universe bubbles)
-  let aP = 0; // dimensional-planes band (stacked branes) -- terminal regime
+  let aP = 0; // dimensional-planes band (stacked branes)
+  let aK = 0; // singularity band (Kerr event horizon) -- terminal regime
   let Rearth = R; // receded Earth radius for the dot/hub/arc/sun blocks
+
+  // --- GEMINI NEON interactive tactical + tour state -------------------------
+  const hubStatuses: HubStatus[] = [];
+  refreshHubStatuses(hubStatuses);
+  const hubSX = new Float32Array(HUB_COUNT);
+  const hubSY = new Float32Array(HUB_COUNT);
+  const hubVis = new Uint8Array(HUB_COUNT);
+  let satNames: string[] = [];
+  let satNoradIds = new Int32Array(0);
+  let satSX = new Float32Array(0);
+  let satSY = new Float32Array(0);
+  let satVis = new Uint8Array(0);
+
+  let pointerX = -1;
+  let pointerY = -1;
+  let pointerInside = false;
+  let downX = 0;
+  let downY = 0;
+  let lockedKind: 'none' | 'hub' | 'sat' = 'none';
+  let lockedIdx = -1;
+
+  // Cinematic 9-phase Cosmic Tour autopilot
+  let tourActive = false;
+  let tourStopIdx = 0;
+  let tourWait = 0;
+  const setTour = (on: boolean): void => {
+    if (on && reducedMotion) {
+      // Under reduced motion, step one phase at a time without runaway auto-panning.
+      const curIdx = LADDER.findIndex((r) => r.reg === regime());
+      tourStopIdx = (curIdx + 1) % LADDER.length;
+      zoomTarget = LADDER[tourStopIdx].z;
+      zoom = zoomTarget;
+      lockedKind = 'none';
+      lockedIdx = -1;
+      return;
+    }
+    tourActive = on;
+    tourBtn.classList.toggle('is-active', on);
+    tourBtn.textContent = on ? '■ STOP' : '▶ TOUR';
+    if (on) {
+      const curIdx = LADDER.findIndex((r) => r.reg === regime());
+      tourStopIdx = (curIdx + 1) % LADDER.length;
+      zoomTarget = LADDER[tourStopIdx].z;
+      tourWait = 4.6;
+      lockedKind = 'none';
+      lockedIdx = -1;
+    }
+  };
+  tourBtn.addEventListener('click', (e) => {
+    e.stopPropagation();
+    setTour(!tourActive);
+  });
 
   // --- ROUND 15 state --------------------------------------------------------
   const stars = createStarfield();
@@ -1018,8 +1097,7 @@ export function mountGlobe(container: HTMLElement, ctx: AppContext): void {
   const solarSY = new Float64Array(PLANETS.length);
   const solarZBuf = new Float64Array(PLANETS.length);
 
-  /** Current viewport regime from the eased zoom (RZ1 buckets at the crossfade
-   * midpoints: E<0.7 C<1.3 S<2.05 G<3.10 X<4.15 U<4.95 M<5.70 else P). */
+  /** Current viewport regime from the eased zoom (9 regimes: E..P..K). */
   function regime(): Regime {
     return zoom < 0.7
       ? 'E'
@@ -1035,7 +1113,9 @@ export function mountGlobe(container: HTMLElement, ctx: AppContext): void {
                 ? 'U'
                 : zoom < 5.7
                   ? 'M'
-                  : 'P';
+                  : zoom < 6.38
+                    ? 'P'
+                    : 'K';
   }
 
   // --- prerendered layers (rebuilt on resize / theme change; never per frame)
@@ -1278,9 +1358,10 @@ export function mountGlobe(container: HTMLElement, ctx: AppContext): void {
     sampleTheme();
     const reg = regime();
 
-    // 1 Hz ephemerides: the frame loop only projects these cached vectors (R6).
+    // 1 Hz ephemerides + global exchange open/closed status
     computeMoon();
     computePlanets();
+    refreshHubStatuses(hubStatuses);
     // ISS ALT/VEL once a second (only if NORAD 25544 is in the current set).
     if (issIndex >= 0 && issIndex < satConsts.length) {
       const t = telemetry(satConsts[issIndex], Date.now());
@@ -1302,6 +1383,7 @@ export function mountGlobe(container: HTMLElement, ctx: AppContext): void {
       else if (reg === 'U') tagLabel.textContent = CHROME_U_TAG;
       else if (reg === 'M') tagLabel.textContent = CHROME_M_TAG;
       else if (reg === 'P') tagLabel.textContent = CHROME_P_TAG;
+      else if (reg === 'K') tagLabel.textContent = CHROME_K_TAG;
       else {
         const cur = tagShowingB ? tagLineB : tagLineA;
         if (tagLabel.textContent !== cur) tagLabel.textContent = cur;
@@ -1336,6 +1418,8 @@ export function mountGlobe(container: HTMLElement, ctx: AppContext): void {
       setTelem(CHROME_M_TELEM);
     } else if (reg === 'P') {
       setTelem(CHROME_P_TELEM);
+    } else if (reg === 'K') {
+      setTelem(CHROME_K_TELEM);
     } else if (issValid) {
       setTelem('ISS // ALT ' + Math.round(issAltKm) + ' KM // VEL ' + issVelKms.toFixed(2) + ' KM/S');
     } else {
@@ -1573,14 +1657,13 @@ export function mountGlobe(container: HTMLElement, ctx: AppContext): void {
       centerPrice == null
         ? 'UPLINK // SYNC'
         : `UPLINK // ${centerSymbol.toUpperCase()} ${formatPrice(centerPrice)} ${pct(centerChange)}`;
+    // Hold the live overwrite outside the Earth view (including under reducedMotion)
+    // so cosmic regime headers stand untouched.
+    if (regime() !== 'E') return;
     if (reducedMotion) {
-      // keep the live data visible (no cycling under reduced motion)
       if (tagLabel.textContent !== tagLineB) tagLabel.textContent = tagLineB;
       return;
     }
-    // Hold the live overwrite outside the Earth view so the LUNAR / SOL fixed
-    // lines stand.
-    if (regime() !== 'E') return;
     if (tagShowingB && tagLabel.textContent !== tagLineB) {
       tagLabel.textContent = tagLineB;
     } else if (!tagShowingB && tagLabel.textContent !== tagLineA) {
@@ -1622,10 +1705,20 @@ export function mountGlobe(container: HTMLElement, ctx: AppContext): void {
     satCount = kept.length;
     satConsts = kept.map((s) => deriveConst(s));
     satGroups = new Uint8Array(satCount);
+    satNames = kept.map((s) => s.name);
+    satNoradIds = new Int32Array(satCount);
+    satSX = new Float32Array(satCount);
+    satSY = new Float32Array(satCount);
+    satVis = new Uint8Array(satCount);
     issIndex = -1;
     for (let i = 0; i < satCount; i++) {
       satGroups[i] = kept[i].group === 'stations' ? 0 : kept[i].group === 'visual' ? 1 : 2;
+      satNoradIds[i] = kept[i].noradId;
       if (kept[i].noradId === ISS_NORAD) issIndex = i;
+    }
+    if (lockedKind === 'sat') {
+      lockedKind = 'none';
+      lockedIdx = -1;
     }
     satPrev = new Float32Array(satCount * 4);
     satNext = new Float32Array(satCount * 4);
@@ -1873,12 +1966,52 @@ export function mountGlobe(container: HTMLElement, ctx: AppContext): void {
         if (Math.abs(velLon) < 0.001) velLon = 0;
         if (Math.abs(velTilt) < 0.001) velTilt = 0;
       }
-      // auto-spin eases back in a few seconds after a drag ends. Reduced motion
-      // gets no auto-spin (the QA override still applies for dev checks). The spin
-      // fades out with the Earth as you zoom away (B4: x 0.4 + 0.6*aE).
-      const target = devSpin !== null ? devSpin : reducedMotion ? 0 : BASE_SPIN;
-      if (clock >= resumeAt) spinBlend = Math.min(1, spinBlend + dt / 2.6);
-      lonOffset += target * spinBlend * (0.4 + 0.6 * aE) * dt;
+      // auto-spin eases back in a few seconds after a drag ends. If a hub or
+      // satellite is click-locked, smoothly rotate the globe to keep it centered.
+      if (lockedKind !== 'none' && aE > 0.5) {
+        let tx = 0;
+        let ty = 0;
+        let tz = 0;
+        let validLock = false;
+        if (lockedKind === 'hub' && lockedIdx >= 0 && lockedIdx < HUB_COUNT) {
+          tx = HUB_V[lockedIdx * 3];
+          ty = HUB_V[lockedIdx * 3 + 1];
+          tz = HUB_V[lockedIdx * 3 + 2];
+          validLock = true;
+        } else if (lockedKind === 'sat' && lockedIdx >= 0 && lockedIdx < satCount) {
+          const o = lockedIdx * 4;
+          tx = satNext[o];
+          ty = satNext[o + 1];
+          tz = satNext[o + 2];
+          validLock = Math.hypot(tx, ty, tz) > 0.1;
+        }
+        if (validLock) {
+          const wantLon = -Math.atan2(tx, tz);
+          let diff = wantLon - lonOffset;
+          while (diff > Math.PI) diff -= TAU;
+          while (diff < -Math.PI) diff += TAU;
+          const kTrack = 1 - Math.exp(-dt * 3.5);
+          lonOffset += diff * kTrack;
+          const wantTilt = clampTilt(Math.asin(Math.max(-1, Math.min(1, ty))));
+          tilt = clampTilt(tilt + (wantTilt - tilt) * kTrack);
+        }
+      } else {
+        const target = devSpin !== null ? devSpin : reducedMotion ? 0 : BASE_SPIN;
+        if (clock >= resumeAt) spinBlend = Math.min(1, spinBlend + dt / 2.6);
+        lonOffset += target * spinBlend * (0.4 + 0.6 * aE) * dt;
+      }
+    }
+
+    // Cosmic Tour autopilot: pause briefly at each rung, then warp smoothly on.
+    if (tourActive && !reducedMotion) {
+      if (Math.abs(zoom - zoomTarget) < 0.04) {
+        tourWait -= dt;
+        if (tourWait <= 0) {
+          tourStopIdx = (tourStopIdx + 1) % LADDER.length;
+          zoomTarget = LADDER[tourStopIdx].z;
+          tourWait = tourStopIdx === LADDER.length - 1 ? 6.0 : 4.4;
+        }
+      }
     }
     if (lonOffset > TAU * 2) lonOffset -= TAU;
     else if (lonOffset < -TAU * 2) lonOffset += TAU;
@@ -2023,7 +2156,8 @@ export function mountGlobe(container: HTMLElement, ctx: AppContext): void {
     aX = smoothstep(2.85, 3.2, z) * (1 - smoothstep(3.95, 4.3, z));
     aU = smoothstep(3.95, 4.3, z) * (1 - smoothstep(4.75, 5.05, z));
     aM = smoothstep(4.75, 5.05, z) * (1 - smoothstep(5.55, 5.85, z));
-    aP = smoothstep(5.55, 5.85, z);
+    aP = smoothstep(5.55, 5.85, z) * (1 - smoothstep(6.2, 6.55, z));
+    aK = smoothstep(6.2, 6.55, z);
     Rearth = z <= 1 ? R * (1 - 0.84 * smoothstep(0, 1, z)) : R * 0.16;
 
     // ROUND 15: the star tunnel behind everything. Full sky through the
@@ -2070,8 +2204,32 @@ export function mountGlobe(container: HTMLElement, ctx: AppContext): void {
 
     g.globalCompositeOperation = 'lighter';
 
-    // --- ROUND 15: day-side scatter, continents, city lights -----------------
-    if (aE >= 0.02) drawEarthSurface(cosT, sinT, cosP, sinP, svx, svy);
+    // --- ROUND 15: day-side scatter, continents, city lights + GEMINI NEON auroras/radar ---
+    const bassNow = reactiveBass();
+    const highNow = reactiveHigh();
+    if (aE >= 0.02) {
+      drawEarthSurface(cosT, sinT, cosP, sinP, svx, svy);
+      const auroraIntensity =
+        Math.abs(fngValue - 50) / 50 + (moodBand === 0 || moodBand === 3 ? 0.55 : 0) + bassNow * 0.9;
+      drawAuroras(
+        g,
+        cx,
+        cy,
+        Rearth,
+        cosT,
+        sinT,
+        cosP,
+        sinP,
+        sunX,
+        sunY,
+        sunZ,
+        clock,
+        aE,
+        auroraIntensity,
+        reducedMotion
+      );
+      drawRadarSweep(g, cx, cy, Rearth, cosT, sinT, cosP, sinP, clock, aE, accent, bassNow, reducedMotion);
+    }
 
     // --- wireframe globe (holographic meridian/parallel grid, NO land) -------
     // The Earth reads as a clean cool-cyan wireframe sphere: the precomputed
@@ -2143,26 +2301,41 @@ export function mountGlobe(container: HTMLElement, ctx: AppContext): void {
     // and are skipped entirely once the Earth is gone.
     const earthAlive = aE > 0.003;
 
-    // --- hub markers ---------------------------------------------------------
+    // --- hub markers + live open-market vertical holo spires -----------------
     if (earthAlive) {
+      drawHubSpires(
+        g,
+        HUB_V,
+        HUB_COUNT,
+        hubStatuses,
+        hubSX,
+        hubSY,
+        hubVis,
+        cx,
+        cy,
+        Rearth,
+        cosT,
+        sinT,
+        cosP,
+        sinP,
+        clock,
+        aE,
+        bassNow,
+        reducedMotion
+      );
       g.lineWidth = 1;
       for (let i = 0; i < HUB_COUNT; i++) {
-        const x = HUB_V[i * 3];
-        const y = HUB_V[i * 3 + 1];
-        const z = HUB_V[i * 3 + 2];
-        const x1 = x * cosT + z * sinT;
-        const z1 = -x * sinT + z * cosT;
-        const y2 = y * cosP - z1 * sinP;
-        const z2 = y * sinP + z1 * cosP;
-        if (z2 <= 0.04) continue;
-        const px = cx + x1 * Rearth;
-        const py = cy - y2 * Rearth;
+        if (!hubVis[i]) continue;
+        const px = hubSX[i];
+        const py = hubSY[i];
+        const open = hubStatuses[i]?.open === true;
         const pulse = reducedMotion ? 0.6 : 0.5 + 0.5 * Math.sin(clock * 2.1 + HUB_PHASE[i]);
+        const c = open ? '#22ffaa' : hubStyle;
         g.globalAlpha = (0.55 + 0.4 * pulse) * aE;
-        g.fillStyle = hubStyle;
+        g.fillStyle = c;
         g.fillRect(px - 1.4, py - 1.4, 2.8, 2.8);
         g.globalAlpha = (1 - pulse) * 0.45 * aE;
-        g.strokeStyle = hubStyle;
+        g.strokeStyle = c;
         g.beginPath();
         g.arc(px, py, 2.5 + 4 * pulse, 0, TAU);
         g.stroke();
@@ -2304,9 +2477,13 @@ export function mountGlobe(container: HTMLElement, ctx: AppContext): void {
     if (aU > 0.003) drawCosmicWeb();
     if (aM > 0.003) drawMultiverse();
     if (aP > 0.003) drawDimensionalPlanes();
+    if (aK > 0.003) drawSingularity(g, cx, cy, w, h, clock, aK, eclipticAz, bassNow, reducedMotion);
 
     // --- B2 holographic overlay pass (cone + wash + HUD rings + sats + scan) --
     drawHolo(cosT, sinT, cosP, sinP);
+
+    // --- GEMINI NEON interactive tactical targeting reticle ------------------
+    drawActiveReticle();
 
     // --- ROUND 15: shell pulse on a regime boundary + the DOM scale chrome ---
     drawShell();
@@ -2449,21 +2626,27 @@ export function mountGlobe(container: HTMLElement, ctx: AppContext): void {
 
   // --- ROUND 15: ladder + scale readout (DOM, written only on change) --------
   function updateScaleChrome(): void {
-    // active rung + cursor: cheap, ~10 Hz is plenty
-    if (++scaleTick < 6) return;
+    // active rung + cursor: paint on mount (ladderRegime === null), then ~10 Hz
+    if (ladderRegime !== null && ++scaleTick < 6) return;
     scaleTick = 0;
     const reg = regime();
     if (reg !== ladderRegime) {
       ladderRegime = reg;
       for (const b of ladderRungs) b.classList.toggle('globe__rung--on', b.dataset.reg === reg);
+      if (reg !== 'E' && lockedKind !== 'none') {
+        lockedKind = 'none';
+        lockedIdx = -1;
+      }
     }
-    const pct = Math.round((zoom / ZOOM_MAX) * 1000) / 10;
+    const frac = Math.max(0, Math.min(1, zoom / ZOOM_MAX));
+    const pct = Math.round(frac * 1000) / 10;
     if (pct !== ladderCursorPct) {
       ladderCursorPct = pct;
-      ladderCursor.style.top = pct + '%';
+      ladderCursor.style.top = `calc(${pct}% - ${(frac * 7).toFixed(1)}px)`;
     }
     let text: string;
-    if (zoom >= 5.55) text = 'SCALE // OUTSIDE SPACETIME';
+    if (zoom >= 6.38) text = 'SCALE // PLANCK SINGULARITY';
+    else if (zoom >= 5.7) text = 'SCALE // OUTSIDE SPACETIME';
     else if (zoom >= 4.95) text = 'SCALE // BEYOND THE HORIZON';
     else text = 'SCALE // ' + formatScale(Math.pow(10, scaleLog10(zoom)));
     if (text !== scaleText) {
@@ -2537,12 +2720,14 @@ export function mountGlobe(container: HTMLElement, ctx: AppContext): void {
         g.restore();
       }
 
-      // 3) HUD rings x2: ring arc + ticks in one path each (4 strokes total) ---
+      // 3) HUD rings x2: ring arc + ticks in one path each (audio-reactive pulse)
       {
+        const bassPulse = reducedMotion ? 0 : reactiveBass();
+        const highPulse = reducedMotion ? 0 : reactiveHigh();
         const phase1 = reducedMotion ? 0 : clock * HUD_SPIN1;
         const phase2 = reducedMotion ? 0 : clock * HUD_SPIN2;
-        drawHudRing(Rearth * HUD_R1, HUD_TICKS1, phase1, HUD_A1 * aE, HUD_STROKE);
-        drawHudRing(Rearth * HUD_R2, HUD_TICKS2, phase2, HUD_A2 * aE, HUD_STROKE_TEAL);
+        drawHudRing(Rearth * (HUD_R1 + bassPulse * 0.025), HUD_TICKS1, phase1, (HUD_A1 + bassPulse * 0.14) * aE, HUD_STROKE);
+        drawHudRing(Rearth * (HUD_R2 + highPulse * 0.02), HUD_TICKS2, phase2, (HUD_A2 + highPulse * 0.12) * aE, HUD_STROKE_TEAL);
       }
 
       // 4) orbit lines, then the satellites at Earth scale --------------------
@@ -2823,7 +3008,10 @@ export function mountGlobe(container: HTMLElement, ctx: AppContext): void {
       const y2 = ey * cosP - z1 * sinP;
       const z2 = ey * sinP + z1 * cosP;
       // occlusion: behind the sphere AND projecting inside the disc -> skip
-      if (z2 <= 0 && (x1 * lift) * (x1 * lift) + (y2 * lift) * (y2 * lift) < 1.0) continue;
+      if (z2 <= 0 && (x1 * lift) * (x1 * lift) + (y2 * lift) * (y2 * lift) < 1.0) {
+        satVis[i] = 0;
+        continue;
+      }
       const grp = satGroups[i];
       const isIss = i === issIndex;
       // trail: project the earth-fixed ring-buffer samples, oldest -> newest
@@ -2862,6 +3050,9 @@ export function mountGlobe(container: HTMLElement, ctx: AppContext): void {
       // dot
       const px = cx + x1 * lift * Rearth;
       const py = cy - y2 * lift * Rearth;
+      satSX[i] = px;
+      satSY[i] = py;
+      satVis[i] = 1;
       g.globalAlpha = aE;
       g.fillStyle = grp === 0 ? SAT_COLOR_STATIONS : grp === 1 ? SAT_COLOR_VISUAL : SAT_COLOR_GPS;
       const dp = isIss ? ISS_DOT_PX : SAT_DOT_PX;
@@ -3315,6 +3506,8 @@ export function mountGlobe(container: HTMLElement, ctx: AppContext): void {
         g.globalAlpha = 1;
       }
     }
+    // GEMINI NEON: animated twin-tail comet sweeping through the inner system
+    drawSolarComet(g, cx, cy, K, eclipticAz, SOLAR_TILT, clock, aS, reducedMotion);
     g.globalCompositeOperation = 'source-over';
   }
 
@@ -3791,7 +3984,7 @@ export function mountGlobe(container: HTMLElement, ctx: AppContext): void {
       g.globalAlpha = (aX - 0.85) / 0.15;
       g.fillText('MILKY WAY', hX + 8, hY - 8);
       g.fillText('ANDROMEDA M31', mX + 8, mY - 8);
-      g.fillText('TRIANGULUM M33', sx + clusterPx * 0.62 * k + 6, sy + clusterPx * 0.28 * k);
+      g.fillText('TRIANGULUM M33', sx + clusterPx * 0.62 * 0.62 * k + 6, sy + clusterPx * 0.28 * 0.62 * k);
       if (aX > 0.9) g.fillText('YOU ARE HERE', hX - 26, hY + 14);
       g.globalAlpha = 1;
       g.globalCompositeOperation = 'lighter';
@@ -4295,9 +4488,10 @@ export function mountGlobe(container: HTMLElement, ctx: AppContext): void {
       g.stroke();
     }
     g.globalAlpha = 1;
-    // ROUND 15: a true 4D tesseract (double rotation, two-stage perspective) at
-    // the center of the brane stack.
+    // GEMINI NEON: quantum inter-brane conduits + dual-nested 4D tesseract
+    drawBraneConduits(g, cx, cy, half, clock, aP, reactiveBass(), reducedMotion);
     drawTesseract(half * TESS_SIZE, spin, shimmer);
+    drawTesseract(half * TESS_SIZE * 0.52, -spin * 1.35, shimmer, 'rgba(255, 65, 215, 1)');
     // label fades in late (bottom-left, clear of the sheets)
     if (aP > 0.9) {
       g.globalCompositeOperation = 'source-over';
@@ -4317,7 +4511,7 @@ export function mountGlobe(container: HTMLElement, ctx: AppContext): void {
   // planes (XW and YZ, plus a slow XY drift), projected 4D -> 3D by perspective
   // in w, then 3D -> 2D by perspective in z. Edges nearer the viewer draw
   // brighter; each vertex gets a small dot. Allocation-free (hoisted scratch).
-  function drawTesseract(size: number, spin: number, shimmer: number): void {
+  function drawTesseract(size: number, spin: number, shimmer: number, colorOverride?: string): void {
     const a1 = spin * 0.9; // XW
     const a2 = spin * 0.55 + 0.7; // YZ
     const a3 = spin * 0.25; // XY drift
@@ -4360,8 +4554,8 @@ export function mountGlobe(container: HTMLElement, ctx: AppContext): void {
     }
     g.globalCompositeOperation = 'lighter';
     const tessRgb = TESSERACT_RGB;
-    g.strokeStyle = rgba(tessRgb[0], tessRgb[1], tessRgb[2], 1);
-    g.fillStyle = 'rgba(230, 245, 255, 1)';
+    g.strokeStyle = colorOverride ?? rgba(tessRgb[0], tessRgb[1], tessRgb[2], 1);
+    g.fillStyle = colorOverride ? 'rgba(255, 224, 245, 1)' : 'rgba(230, 245, 255, 1)';
     const base = aP * (0.24 + 0.12 * shimmer);
     g.lineWidth = 1;
     for (let e = 0; e < TESS_E.length; e += 2) {
@@ -4383,18 +4577,140 @@ export function mountGlobe(container: HTMLElement, ctx: AppContext): void {
     g.globalAlpha = 1;
   }
 
-  // --- pointer interactivity (drag to rotate + tilt, inertia on release) ----
+  /** Find nearest interactive hub / satellite / planet under pointer or locked target. */
+  function findHoverTarget(mx: number, my: number): { kind: 'hub' | 'sat' | 'planet'; idx: number } | null {
+    const reg = regime();
+    let bestKind: 'hub' | 'sat' | 'planet' | null = null;
+    let bestIdx = -1;
+    let bestD2 = 19 * 19;
+
+    if (reg === 'E' && aE > 0.5) {
+      // Check financial hubs first (high value targets)
+      for (let i = 0; i < HUB_COUNT; i++) {
+        if (!hubVis[i]) continue;
+        const dx = hubSX[i] - mx;
+        const dy = hubSY[i] - my;
+        const d2 = dx * dx + dy * dy;
+        if (d2 < bestD2) {
+          bestD2 = d2;
+          bestKind = 'hub';
+          bestIdx = i;
+        }
+      }
+      // Then check satellites (strictly nearest distance; ISS gets generous radius only if nothing closer)
+      const cap = Math.min(SAT_CAP, satCount);
+      for (let i = 0; i < cap; i++) {
+        if (!satVis[i]) continue;
+        const dx = satSX[i] - mx;
+        const dy = satSY[i] - my;
+        const d2 = dx * dx + dy * dy;
+        const isIssBonus = i === issIndex && bestKind === null && d2 < 24 * 24;
+        if (d2 < bestD2 || isIssBonus) {
+          if (d2 < bestD2) bestD2 = d2;
+          bestKind = 'sat';
+          bestIdx = i;
+        }
+      }
+    } else if (reg === 'S' && aS > 0.5) {
+      for (let p = 0; p < PLANETS.length; p++) {
+        const dx = solarSX[p] - mx;
+        const dy = solarSY[p] - my;
+        const d2 = dx * dx + dy * dy;
+        if (d2 < bestD2) {
+          bestD2 = d2;
+          bestKind = 'planet';
+          bestIdx = p;
+        }
+      }
+    }
+    return bestKind ? { kind: bestKind, idx: bestIdx } : null;
+  }
+
+  // 1 Hz telemetry cache for satellite reticle (avoids 60 Hz Kepler solve on hover)
+  let satTelCacheIdx = -1;
+  let satTelCacheAt = 0;
+  let satTelCacheText = 'ORBITAL TRACK';
+
+  function buildReticle(kind: 'hub' | 'sat' | 'planet', idx: number, locked: boolean): ReticleTarget | null {
+    if (kind === 'hub' && idx >= 0 && idx < HUB_COUNT && hubVis[idx]) {
+      const meta = HUB_META[idx];
+      const st = hubStatuses[idx];
+      const isOpen = st?.open === true;
+      return {
+        x: hubSX[idx],
+        y: hubSY[idx],
+        title: `${meta.city} // ${meta.exchange}`,
+        sub: `${isOpen ? 'OPEN' : 'CLOSED'} · ${st?.clock ?? '--:--'}${locked ? ' · LOCK' : ''}`,
+        accent: isOpen ? '#22ffaa' : '#a855f7',
+        locked
+      };
+    }
+    if (kind === 'sat' && idx >= 0 && idx < satCount && satVis[idx]) {
+      const nowMs = Date.now();
+      if (idx !== satTelCacheIdx || nowMs - satTelCacheAt >= 1000) {
+        const c = satConsts[idx];
+        const tel = c ? telemetry(c, nowMs) : null;
+        satTelCacheIdx = idx;
+        satTelCacheAt = nowMs;
+        satTelCacheText = tel
+          ? `ALT ${Math.round(tel.altKm)} KM · ${tel.velKms.toFixed(2)} KM/S`
+          : 'ORBITAL TRACK';
+      }
+      return {
+        x: satSX[idx],
+        y: satSY[idx],
+        title: `${(satNames[idx] ?? 'SAT').slice(0, 18)} // #${satNoradIds[idx] ?? ''}`,
+        sub: `${satTelCacheText}${locked ? ' · LOCK' : ''}`,
+        accent: idx === issIndex ? '#00f0ff' : '#ff2bd6',
+        locked
+      };
+    }
+    if (kind === 'planet' && idx >= 0 && idx < PLANETS.length) {
+      const pl = PLANETS[idx];
+      return {
+        x: solarSX[idx],
+        y: solarSY[idx],
+        title: `${pl.name} // EPHEMERIS`,
+        sub: `${planetR[idx].toFixed(3)} AU FROM SOL`,
+        accent: pl.color,
+        locked: false
+      };
+    }
+    return null;
+  }
+
+  function drawActiveReticle(): void {
+    if (dragging) return;
+    let target: ReticleTarget | null = null;
+    if (pointerInside) {
+      const hit = findHoverTarget(pointerX, pointerY);
+      if (hit) {
+        const isLocked = hit.kind === lockedKind && hit.idx === lockedIdx;
+        target = buildReticle(hit.kind, hit.idx, isLocked);
+      }
+    }
+    if (!target && lockedKind !== 'none' && aE > 0.5) {
+      target = buildReticle(lockedKind, lockedIdx, true);
+    }
+    if (target) drawReticle(g, target, w, h, clock, reducedMotion);
+  }
+
+  // --- pointer interactivity (drag to rotate + tilt, inertia, hover/click lock) ----
   let lastPX = 0;
   let lastPY = 0;
   let lastPT = 0;
+  let activePointerId = -1;
 
   const onPointerDown = (e: PointerEvent): void => {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || dragging) return;
     e.preventDefault();
     dragging = true;
+    activePointerId = e.pointerId;
     host.classList.add('globe--dragging');
     lastPX = e.clientX;
     lastPY = e.clientY;
+    downX = e.clientX;
+    downY = e.clientY;
     lastPT = e.timeStamp;
     velLon = 0;
     velTilt = 0;
@@ -4408,17 +4724,31 @@ export function mountGlobe(container: HTMLElement, ctx: AppContext): void {
   };
 
   const onPointerMove = (e: PointerEvent): void => {
+    if (dragging && e.pointerId !== activePointerId) return;
+    const rect = canvas.getBoundingClientRect();
+    const lx = e.clientX - rect.left;
+    const ly = e.clientY - rect.top;
+    if (lx >= 0 && ly >= 0 && lx <= rect.width && ly <= rect.height) {
+      pointerX = lx;
+      pointerY = ly;
+      pointerInside = true;
+    } else if (!dragging) {
+      pointerInside = false;
+    }
     if (!dragging) return;
     const dx = e.clientX - lastPX;
     const dy = e.clientY - lastPY;
+    // Moving more than 5px breaks click-lock and cancels tour so manual orbit takes over cleanly
+    if (Math.hypot(e.clientX - downX, e.clientY - downY) > 5) {
+      lockedKind = 'none';
+      lockedIdx = -1;
+      if (tourActive) setTour(false);
+    }
     lastPX = e.clientX;
     lastPY = e.clientY;
     const k = 1 / Math.max(60, R);
-    // Per-regime drag (RZ6): in the solar view dx yaws the ecliptic (no inertia,
-    // dy ignored). G/X/U/M/P get a slower parallax yaw on the same eclipticAz.
-    // The Earth and cislunar views drag longitude + tilt with inertia.
     const reg = regime();
-    if (reg === 'S' || reg === 'G' || reg === 'X' || reg === 'U' || reg === 'M' || reg === 'P') {
+    if (reg === 'S' || reg === 'G' || reg === 'X' || reg === 'U' || reg === 'M' || reg === 'P' || reg === 'K') {
       eclipticAz += dx * k * (reg === 'S' ? 0.5 : 0.18);
       lastPT = e.timeStamp;
       velLon = 0;
@@ -4435,9 +4765,9 @@ export function mountGlobe(container: HTMLElement, ctx: AppContext): void {
     velTilt = Math.max(-3, Math.min(3, velTilt * 0.6 + (dTilt / dtm) * 0.4));
   };
 
-  const onPointerUp = (): void => {
-    if (!dragging) return;
+  const endDrag = (): void => {
     dragging = false;
+    activePointerId = -1;
     host.classList.remove('globe--dragging');
     if (reducedMotion) {
       velLon = 0;
@@ -4447,44 +4777,87 @@ export function mountGlobe(container: HTMLElement, ctx: AppContext): void {
     spinBlend = 0;
   };
 
-  canvas.addEventListener('pointerdown', onPointerDown);
-  window.addEventListener('pointermove', onPointerMove);
-  window.addEventListener('pointerup', onPointerUp);
-  window.addEventListener('pointercancel', onPointerUp);
+  const onPointerUp = (e: PointerEvent): void => {
+    if (!dragging || e.pointerId !== activePointerId) return;
+    endDrag();
+    // Tap/click without dragging toggles tactical camera lock on a hub or satellite
+    if (Math.hypot(e.clientX - downX, e.clientY - downY) <= 5) {
+      const rect = canvas.getBoundingClientRect();
+      const hit = findHoverTarget(e.clientX - rect.left, e.clientY - rect.top);
+      if (hit && (hit.kind === 'hub' || hit.kind === 'sat')) {
+        if (lockedKind === hit.kind && lockedIdx === hit.idx) {
+          lockedKind = 'none';
+          lockedIdx = -1;
+        } else {
+          lockedKind = hit.kind;
+          lockedIdx = hit.idx;
+          if (tourActive) setTour(false);
+        }
+      } else {
+        lockedKind = 'none';
+        lockedIdx = -1;
+      }
+    }
+  };
 
-  // --- B4: wheel zoom (scroll out through Moon and the solar system) ---------
-  // deltaMode is normalized to pixels (lines x 16, pages x viewport height) and
-  // clamped per event so a flick cannot leap a whole regime. The step grows with
-  // zoomTarget so the far reaches scroll at a comfortable pace.
+  const onPointerCancel = (e: PointerEvent): void => {
+    if (!dragging || e.pointerId !== activePointerId) return;
+    endDrag();
+  };
+
+  const onPointerLeave = (): void => {
+    pointerInside = false;
+  };
+
+  canvas.addEventListener('pointerdown', onPointerDown);
+  canvas.addEventListener('pointermove', onPointerMove);
+  canvas.addEventListener('pointerup', onPointerUp);
+  canvas.addEventListener('pointercancel', onPointerCancel);
+  canvas.addEventListener('pointerleave', onPointerLeave);
+
+  // --- B4: wheel zoom (scroll out through Moon, Sol, cosmos, Singularity) ----
   const onWheel = (e: WheelEvent): void => {
     e.preventDefault();
+    if (tourActive) setTour(false);
     let px = e.deltaY;
     if (e.deltaMode === 1) px *= 16; // lines
     else if (e.deltaMode === 2) px *= h; // pages
     if (px > 120) px = 120;
     else if (px < -120) px = -120;
-    // RZ1 wheel curve: the slope grows gently with zoomTarget so Earth -> P is
-    // ~33 mouse notches end to end (~3 per band). The +/-120 px clamp caps a
-    // single flick so it can never leap a whole crossfade band.
     zoomTarget += ZOOM_WHEEL_STEP * px * (0.7 + 0.28 * zoomTarget);
     if (zoomTarget < ZOOM_MIN) zoomTarget = ZOOM_MIN;
     else if (zoomTarget > ZOOM_MAX) zoomTarget = ZOOM_MAX;
   };
   canvas.addEventListener('wheel', onWheel, { passive: false });
 
-  // ROUND 15: ladder rungs jump the zoom to that regime's band center.
+  // Ladder rungs jump the zoom to that regime's band center.
   const onLadderClick = (e: Event): void => {
     const btn = (e.target as HTMLElement | null)?.closest<HTMLElement>('.globe__rung');
     if (!btn) return;
     const rung = LADDER.find((r) => r.reg === btn.dataset.reg);
     if (!rung) return;
+    if (tourActive) setTour(false);
     zoomTarget = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, rung.z));
-    // keep the auto-spin resume timer sane after a jump back to Earth
     if (rung.reg === 'E') resumeAt = Math.min(resumeAt, clock + 1);
   };
   ladder.addEventListener('click', onLadderClick);
-  // a wheel over a rung label still zooms (the rungs take pointer events)
   ladder.addEventListener('wheel', onWheel, { passive: false });
+
+  // Command Palette remote control (jump to any phase or toggle Cosmic Tour)
+  const onGlobeCmd = (e: Event): void => {
+    const detail = (e as CustomEvent<{ action?: string; reg?: string }>).detail;
+    if (!detail) return;
+    if (detail.action === 'tour') {
+      setTour(!tourActive);
+    } else if (detail.action === 'jump' && detail.reg) {
+      const rung = LADDER.find((r) => r.reg === detail.reg);
+      if (rung) {
+        if (tourActive) setTour(false);
+        zoomTarget = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, rung.z));
+      }
+    }
+  };
+  window.addEventListener(GLOBE_COMMAND, onGlobeCmd);
 
   // --- wiring: store events, visibility, resize, theme ----------------------
   const unsubscribers: Array<() => void> = [];
@@ -4603,10 +4976,12 @@ export function mountGlobe(container: HTMLElement, ctx: AppContext): void {
   // RZ3: prewarm the Milky Way sprite at idle after mount so the first scroll out
   // to regime G does not drop a frame building it. Pure art, safe; runs once. The
   // mount itself stays cosmic-free so it never blocks under the 150 ms cap.
+  let idlePrewarmId: number | null = null;
   if (!galaxyPrewarmed && typeof window.requestIdleCallback === 'function') {
     galaxyPrewarmed = true;
-    window.requestIdleCallback(
+    idlePrewarmId = window.requestIdleCallback(
       () => {
+        idlePrewarmId = null;
         if (!galaxyBuilt && w > 1 && h > 1) buildGalaxy();
       },
       { timeout: 4000 }
@@ -4616,15 +4991,21 @@ export function mountGlobe(container: HTMLElement, ctx: AppContext): void {
   // --- teardown --------------------------------------------------------------
   (host as HTMLElement & { dispose?: () => void }).dispose = (): void => {
     stop();
+    if (idlePrewarmId !== null && typeof window.cancelIdleCallback === 'function') {
+      window.cancelIdleCallback(idlePrewarmId);
+      idlePrewarmId = null;
+    }
     window.clearInterval(themeId);
     if (ro) ro.disconnect();
     canvas.removeEventListener('pointerdown', onPointerDown);
+    canvas.removeEventListener('pointermove', onPointerMove);
+    canvas.removeEventListener('pointerup', onPointerUp);
+    canvas.removeEventListener('pointercancel', onPointerCancel);
+    canvas.removeEventListener('pointerleave', onPointerLeave);
     canvas.removeEventListener('wheel', onWheel);
     ladder.removeEventListener('click', onLadderClick);
     ladder.removeEventListener('wheel', onWheel);
-    window.removeEventListener('pointermove', onPointerMove);
-    window.removeEventListener('pointerup', onPointerUp);
-    window.removeEventListener('pointercancel', onPointerUp);
+    window.removeEventListener(GLOBE_COMMAND, onGlobeCmd);
     for (const off of unsubscribers) {
       try {
         off();

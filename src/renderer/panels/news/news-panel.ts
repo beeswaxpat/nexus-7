@@ -14,9 +14,10 @@ import type { NewsCategory, NewsItem } from '../../../shared/types';
 import { el, mount } from '../../core/dom';
 import { formatAge } from '../../core/format';
 import { isVisited, markVisited } from '../../core/visited';
-import { mountLiveTv } from '../live-tv/live-tv';
+import { mountLiveTv, type LivePreset } from '../live-tv/live-tv';
 import { mountJukebox } from '../jukebox/jukebox';
 import { DEFAULT_MONITOR_URL } from '../../../shared/constants';
+import { TAB_SELECT } from '../../core/events';
 import './news-panel.css';
 
 type RightTab = 'news' | 'econ' | 'live' | 'jukebox' | 'monitor';
@@ -34,23 +35,22 @@ const TABS: TabDef[] = [
   { id: 'monitor', label: 'MONITOR' }
 ];
 
-// Monitor tab: public city / surveillance webcams routed through the same YouTube
-// embed (mountLiveTv -> toEmbedUrl). Each src is either a '/embed/<id>' URL for a
-// fixed video cam or a bare 'UC...' channel id (toEmbedUrl maps those to
-// live_stream?channel=). Labels are uppercase, city middle-dot place (U+00B7), no
-// em-dash. Default (CH-01, Tokyo) matches DEFAULT_MONITOR_URL. The ISS feed
-// is a NASA-style HD Earth-from-space view. Cams re-verified embeddable 2026-06-18.
-const MONITOR_PRESETS: ReadonlyArray<{ label: string; src: string }> = [
-  { label: 'TOKYO · JAPAN', src: 'https://www.youtube.com/embed/DjdUEyjx8GM' },
-  { label: 'NEW YORK · USA', src: 'https://www.youtube.com/embed/z-jYdOIKcTQ' },
-  { label: 'HONG KONG · CHINA', src: 'UCNcY1o1xGgTX_19w0cXes9g' },
-  { label: 'LONDON · UK', src: 'https://www.youtube.com/embed/M3EYAY2MftI' },
-  { label: 'ISS · LIVE EARTH', src: 'https://www.youtube.com/embed/fO9e9jnhYK8' },
-  { label: 'DUBLIN · IRELAND', src: 'https://www.youtube.com/embed/u4UZ4UvZXrg' },
-  { label: 'JACKSON HOLE · USA', src: 'https://www.youtube.com/embed/1EiC9bvVGnk' },
-  { label: 'NAMIB DESERT · NAMIBIA', src: 'https://www.youtube.com/embed/ydYDqZQpim8' },
-  { label: 'SAPSUCKER WOODS · USA', src: 'https://www.youtube.com/embed/N609loYkFJo' },
-  { label: 'KATMAI BEARS · USA', src: 'UC2Sk0aXLq3ADkH_USGPKT_Q' }
+// Verified live & embeddable 24/7 cyberpunk city & global surveillance webcams.
+// Presets with a fallback channel auto-heal via main-process live resolution if
+// YouTube rotates a 24/7 video ID.
+const MONITOR_PRESETS: ReadonlyArray<LivePreset> = [
+  { label: 'TOKYO · SHINJUKU', src: 'https://www.youtube.com/embed/DjdUEyjx8GM' },
+  { label: 'TOKYO · SHIBUYA', src: 'https://www.youtube.com/embed/dfVK7ld38Ys', fallback: 'UCoQBJMzcwmXrRSHBFAlTsIw' },
+  { label: 'OSAKA · DOTONBORI', src: 'https://www.youtube.com/embed/SBZ2KTUSsSA', fallback: 'UCQ2mmGKtrBp6rL8tSMJCCwA' },
+  { label: 'SEOUL · SKYLINE', src: 'https://www.youtube.com/embed/vk5BHoDxXf0', fallback: 'UC4ueDZiC-xHAwql4QxVNQZg' },
+  { label: 'HONG KONG · PEAK', src: 'UCNcY1o1xGgTX_19w0cXes9g' },
+  { label: 'TAIPEI · 101', src: 'https://www.youtube.com/embed/z_fY1pj1VBw', fallback: 'UCJLjpq7pTJRbP3vtx0LxB9Q' },
+  { label: 'NEW YORK · TIMES SQ', src: 'https://www.youtube.com/embed/ZxCeWQ3Lcig', fallback: '@EarthCam' },
+  { label: 'LONDON · ABBEY RD', src: 'https://www.youtube.com/embed/zMCea32gpmg', fallback: '@EarthCam' },
+  { label: 'ISS · LIVE EARTH', src: '@NASA', fallback: 'https://www.youtube.com/embed/fO9e9jnhYK8' },
+  { label: 'ARCTIC · AURORA', src: 'https://www.youtube.com/embed/ccTVAhJU5lg', fallback: 'UC-whuqv4HIi1O9hh9CHpPJg' },
+  { label: 'VENICE · RIALTO', src: '@ILoveYouVenice', fallback: 'https://www.youtube.com/embed/nviU2HYj-Jc' },
+  { label: 'NAMIBIA · DESERT', src: 'https://www.youtube.com/embed/ydYDqZQpim8' }
 ];
 
 export function mountNewsPanel(container: HTMLElement, ctx: AppContext): void {
@@ -193,9 +193,19 @@ export function mountNewsPanel(container: HTMLElement, ctx: AppContext): void {
   applyActive();
   mount(container, root);
 
-  // Stash teardown so a future re-mount can clean up the store subscription.
+  const onTabSelect = (e: Event): void => {
+    const tab = (e as CustomEvent<{ tab?: RightTab }>).detail?.tab;
+    if (tab && tabButtons.has(tab)) void selectTab(tab);
+  };
+  window.addEventListener(TAB_SELECT, onTabSelect);
+
+  // Stash teardown so a future re-mount cleans up store sub + lazy TV/Monitor/Jukebox players.
   (container as HTMLElement & { __newsPanelCleanup?: () => void }).__newsPanelCleanup = () => {
     unsubNews();
+    window.removeEventListener(TAB_SELECT, onTabSelect);
+    (liveBody as HTMLElement & { __liveTvDispose?: () => void }).__liveTvDispose?.();
+    (monitorBody as HTMLElement & { __liveTvDispose?: () => void }).__liveTvDispose?.();
+    (jukeBody as HTMLElement & { __jukeboxDispose?: () => void }).__jukeboxDispose?.();
   };
 }
 
@@ -250,11 +260,18 @@ function newsRow(item: NewsItem, now: number, ctx: AppContext, category: NewsCat
 
   const link = row.querySelector<HTMLButtonElement>('.news-item__link');
 
-  const open = (): void => {
+  const open = async (): Promise<void> => {
     if (!url) return;
+    let parsed: URL;
     try {
-      void ctx.bridge.openExternal(url);
-      // restyle immediately (neon violet) and remember across re-renders/restarts
+      parsed = new URL(url);
+    } catch {
+      return;
+    }
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return;
+    try {
+      const res = await ctx.bridge.openExternal(parsed.href);
+      if (res && res.ok === false) return;
       markVisited(url);
       link?.classList.add('news-item__link--visited');
     } catch (err) {
@@ -265,7 +282,7 @@ function newsRow(item: NewsItem, now: number, ctx: AppContext, category: NewsCat
   if (link) {
     if (!url) link.disabled = true;
     if (url && isVisited(url)) link.classList.add('news-item__link--visited');
-    link.addEventListener('click', open);
+    link.addEventListener('click', () => void open());
   }
 
   return row;

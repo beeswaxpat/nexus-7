@@ -11,11 +11,17 @@
 /* tab strip */
 .tabs {
   display: flex;
-  flex-wrap: wrap; /* graceful fallback on very narrow panels */
+  flex-wrap: nowrap;
   gap: 2px;
   flex: 0 0 auto;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
   border-bottom: 1px solid var(--border);
-  margin-bottom: var(--gap);
+  margin-bottom: 6px;
+}
+.tabs::-webkit-scrollbar {
+  display: none;
 }
 
 .tab {
@@ -24,12 +30,13 @@
   border: 1px solid transparent;
   border-bottom: none;
   border-radius: var(--radius) var(--radius) 0 0;
-  /* six tabs now share the strip; tight enough to hold one line */
-  padding: 6px 5px;
+  /* five tabs share one tight line even at compact 1024px window width */
+  padding: 5px 4px;
   cursor: pointer;
+  flex: 0 0 auto;
   font-family: var(--font-label);
-  font-size: 10.5px;
-  letter-spacing: 0.04em;
+  font-size: clamp(9px, 0.78vw, 10.5px);
+  letter-spacing: 0.03em;
   text-transform: uppercase;
   color: var(--text-dim);
   white-space: nowrap;
@@ -47,10 +54,24 @@
   text-shadow: 0 0 10px color-mix(in srgb, var(--accent) 50%, transparent);
 }
 
+@media (max-width: 1180px) {
+  .tabs {
+    gap: 1px;
+  }
+  .tab {
+    font-size: 8.5px;
+    padding: 4px 3px;
+    letter-spacing: 0.01em;
+  }
+}
+
 /* tab bodies fill the remaining space */
 .news-panel__body {
   flex: 1 1 auto;
   min-height: 0;
+}
+.news-panel__body[hidden] {
+  display: none;
 }
 
 .news-panel__news {

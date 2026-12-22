@@ -9,8 +9,12 @@ import { IPC } from '../shared/ipc-channels';
 import type {
   AssetQuote,
   Candle,
+  ChartHistoryResult,
+  ChartInterval,
   FngData,
+  LiveStreamResolveResult,
   NewsItem,
+  RadioNowPlaying,
   ResolveResult,
   SatElement,
   Settings,
@@ -37,6 +41,12 @@ export interface NexusBridge {
   getSettings(): Promise<Settings>;
   setSettings(patch: Partial<Settings>): Promise<Settings>;
   openExternal(url: string): Promise<{ ok: boolean; error?: string }>;
+  resolveLiveStream(src: string, fallbackSrc?: string): Promise<LiveStreamResolveResult>;
+  fetchChartHistory(key: string, symbol: string, interval: ChartInterval): Promise<ChartHistoryResult>;
+  getRadioNowPlaying(): Promise<RadioNowPlaying>;
+  getChatPassphrase(): Promise<string>;
+  setChatPassphrase(passphrase: string): Promise<boolean>;
+  clearChatPassphrase(): Promise<boolean>;
   // window controls (frameless titlebar)
   minimizeWindow(): void;
   toggleMaximizeWindow(): void;
@@ -73,6 +83,12 @@ const nexus: NexusBridge = {
   getSettings: () => ipcRenderer.invoke(IPC.SETTINGS_GET),
   setSettings: (patch) => ipcRenderer.invoke(IPC.SETTINGS_SET, patch),
   openExternal: (url) => ipcRenderer.invoke(IPC.OPEN_EXTERNAL, url),
+  resolveLiveStream: (src, fallbackSrc) => ipcRenderer.invoke(IPC.YOUTUBE_RESOLVE_LIVE, src, fallbackSrc),
+  fetchChartHistory: (key, symbol, interval) => ipcRenderer.invoke(IPC.CHART_FETCH_HISTORY, key, symbol, interval),
+  getRadioNowPlaying: () => ipcRenderer.invoke(IPC.RADIO_NOW_PLAYING),
+  getChatPassphrase: () => ipcRenderer.invoke(IPC.CHAT_PASSPHRASE_GET),
+  setChatPassphrase: (passphrase) => ipcRenderer.invoke(IPC.CHAT_PASSPHRASE_SET, passphrase),
+  clearChatPassphrase: () => ipcRenderer.invoke(IPC.CHAT_PASSPHRASE_CLEAR),
   minimizeWindow: () => ipcRenderer.send(IPC.WINDOW_MINIMIZE),
   toggleMaximizeWindow: () => ipcRenderer.send(IPC.WINDOW_MAXIMIZE_TOGGLE),
   closeWindow: () => ipcRenderer.send(IPC.WINDOW_CLOSE),

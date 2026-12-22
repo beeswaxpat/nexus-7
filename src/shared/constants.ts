@@ -222,7 +222,7 @@ export function defaultSettings(): Settings {
     // phantom portfolio to new users). Saved profiles keep whatever they had.
     holdings: {},
     scenes: {
-      swapped: true,
+      swapped: false,
       showWormhole: true,
       showNightCity: true,
       ultraCity: true
@@ -231,6 +231,14 @@ export function defaultSettings(): Settings {
     leftFlex: { friend: 1, owner: 1, chart: 1.25 },
     privateMode: false,
     bugNutLabel: 'TOTAL',
-    images: { custom: [] }
+    images: { custom: [] },
+    theme: 'gemini-neon',
+    audioReactive: true,
+    chatRoom: 'public',
+    visitedNews: [],
+    chartAsset: DEFAULT_CENTER_KEY,
+    chartInterval: '1m',
+    chartShowEma: true,
+    alerts: []
   };
 }

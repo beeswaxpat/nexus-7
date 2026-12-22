@@ -1,6 +1,7 @@
 // The context object threaded into every panel mount. Panels read live data from
 // `store` (seeded by feeds.ts), call the `bridge` for requests, and read/update
-// `settings`. This keeps panels decoupled: they never import main.ts.
+// `settings`. `ctx.settings` is backed by state/settings.ts as the single source
+// of truth so direct reads and updateSettings() never go split-brain.
 
 import type { Bridge } from './bridge';
 import type { Settings } from '../shared/types';
@@ -11,21 +12,23 @@ export interface AppContext {
   bridge: Bridge;
   store: typeof Store;
   settings: Settings;
-  /** Persist a settings patch and refresh ctx.settings + the cache. */
+  /** Persist a settings patch and refresh the unified settings cache. */
   updateSettings: (patch: Partial<Settings>) => Promise<Settings>;
 }
 
 /** Build the context. main.ts calls this after settings are loaded. */
 export function createContext(bridge: Bridge, store: typeof Store, settings: Settings): AppContext {
+  settingsApi.setCachedSettings(settings);
   const ctx: AppContext = {
     bridge,
     store,
-    settings,
-    updateSettings: async (patch) => {
-      const next = await settingsApi.update(patch);
-      ctx.settings = next;
-      return next;
-    }
+    get settings(): Settings {
+      return settingsApi.getCachedSettings();
+    },
+    set settings(next: Settings) {
+      if (next) settingsApi.setCachedSettings(next);
+    },
+    updateSettings: async (patch) => settingsApi.update(patch)
   };
   return ctx;
 }

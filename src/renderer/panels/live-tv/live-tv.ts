@@ -1,20 +1,12 @@
-// The live-stream player behind BOTH the TV tab and the MONITOR tab: a YouTube
-// iframe embed of a persisted source (autoplay=1&mute=1), a one-click Unmute
-// button, one-click channel presets, a small source-config input, and a clean
-// "stream offline, open on YouTube" fallback when there is no url or the embed
-// fails to load. Each tab passes its own settings key / default / presets via
-// LiveTvOptions; with no options it behaves as the original TV tab. CSP already
-// allows frame-src https://www.youtube.com. Signature FROZEN.
-//
-// Defensive by design: also runs in a plain browser (dev:web) with the mocked
-// bridge, so every ctx access is null-safe and openExternal degrades gracefully.
-//
-// Shipboard console chrome (NEXUS-7 holo round): the frame is dressed as a
-// receiver bezel. A header strip (channel id + LED) sits above a CRT glass
-// overlay (glare + scanlines + vignette). BOTH overlays are pointer-events:none
-// and the iframe mounts into a dedicated inner element, so nothing interactive
-// ever sits over the YouTube controls and the OFFLINE fallback still hides the
-// whole frame as before.
+// Live-stream player behind BOTH the TV tab and the MONITOR tab.
+// Gemini Neon v0.2 upgrade:
+//   - Preflights every channel/video through the main-process YouTube resolver
+//     (bridge.resolveLiveStream) so bare UC... IDs and @handles resolve straight
+//     to the CURRENT active embeddable videoId (eliminating broken /embed/live_stream
+//     and expired 24/7 video IDs).
+//   - Auto-heals via optional per-preset fallback channels when a fixed video restarts.
+//   - Adds NEXT and SCAN (45s auto-cycle) controls + active preset highlight.
+//   - Keeps toEmbedUrl / toWatchUrl 100% compatible with existing unit tests.
 
 import './live-tv.css';
 
@@ -22,26 +14,20 @@ import type { AppContext } from '../../app-context';
 import { el, mount } from '../../core/dom';
 import { DEFAULT_LIVE_TV_URL } from '../../../shared/constants';
 
-// If the iframe has not fired `load` within this window we assume the embed is
-// blocked / offline and show the fallback. YouTube does not expose a reliable
-// cross-origin error event, so a load-watchdog is the portable signal.
-const LOAD_TIMEOUT_MS = 8000;
+const LOAD_TIMEOUT_MS = 9000;
+const AUTO_SCAN_MS = 45_000;
 
-/**
- * Normalize any user-provided YouTube source into a player embed URL with
- * autoplay + mute forced on. Accepts:
- *   - a channel id           -> live_stream?channel=...
- *   - a watch url            -> /embed/<id>
- *   - a youtu.be short url   -> /embed/<id>
- *   - a /embed/... url       -> kept as-is (params normalized)
- *   - a /embed/live_stream?channel=... url (CNBC default) -> kept as-is
- * Returns null when the input cannot be turned into an embeddable URL.
- */
+export interface LivePreset {
+  label: string;
+  src: string;
+  fallback?: string;
+}
+
 export function toEmbedUrl(raw: string | null | undefined): string | null {
   const input = (raw ?? '').trim();
   if (!input) return null;
 
-  // Bare channel id (e.g. "UCvJJ_dzjViJCoLf5uKUTwoA"): no scheme, no slashes.
+  // Bare channel id (e.g. "UCvJJ_dzjViJCoLf5uKUTwoA")
   if (/^UC[\w-]{20,}$/.test(input)) {
     return withPlaybackParams(
       `https://www.youtube.com/embed/live_stream?channel=${encodeURIComponent(input)}`
@@ -64,24 +50,20 @@ export function toEmbedUrl(raw: string | null | undefined): string | null {
     host === 'youtu.be';
   if (!isYouTube) return null;
 
-  // youtu.be/<id>
   if (host === 'youtu.be') {
     const id = url.pathname.replace(/^\/+/, '').split('/')[0];
     return id ? withPlaybackParams(`https://www.youtube.com/embed/${id}`) : null;
   }
 
-  // Already an embed url (covers /embed/<id> and /embed/live_stream?channel=...).
   if (url.pathname.startsWith('/embed/')) {
     return withPlaybackParams(`https://www.youtube.com${url.pathname}${url.search}`);
   }
 
-  // watch?v=<id>
   if (url.pathname === '/watch') {
     const id = url.searchParams.get('v');
     return id ? withPlaybackParams(`https://www.youtube.com/embed/${id}`) : null;
   }
 
-  // /live/<id> (YouTube's live permalink form)
   if (url.pathname.startsWith('/live/')) {
     const id = url.pathname.slice('/live/'.length).split('/')[0];
     return id ? withPlaybackParams(`https://www.youtube.com/embed/${id}`) : null;
@@ -90,7 +72,6 @@ export function toEmbedUrl(raw: string | null | undefined): string | null {
   return null;
 }
 
-/** Force autoplay + mute (and a couple of safe defaults) onto an embed URL. */
 function withPlaybackParams(embed: string): string {
   let url: URL;
   try {
@@ -101,64 +82,77 @@ function withPlaybackParams(embed: string): string {
   url.searchParams.set('autoplay', '1');
   url.searchParams.set('mute', '1');
   url.searchParams.set('playsinline', '1');
-  // enablejsapi: required for the postMessage unmute commands AND helps the player
-  // initialize its config (a missing config is a common Error 153 trigger).
   url.searchParams.set('enablejsapi', '1');
   if (!url.searchParams.has('rel')) url.searchParams.set('rel', '0');
   return url.toString();
 }
 
 export interface LiveTvOptions {
-  /** Settings field that persists this player's source. */
   settingsKey: 'liveTvUrl' | 'monitorUrl';
-  /** Source used when nothing is persisted yet. */
   defaultUrl: string;
-  /** One-click channel buttons. */
-  presets: ReadonlyArray<{ label: string; src: string }>;
-  /** Optional bezel-header label (e.g. 'SURVEILLANCE'); default is the receiver chrome. */
+  presets: ReadonlyArray<LivePreset>;
   title?: string;
 }
 
-// The TV tab's defaults (also used when mountLiveTv is called without options).
-// Yahoo embeds reliably; CNBC usually blocks embedding (use Open to watch it on
-// YouTube); the rest are 24/7 news channels (bare channel ids resolve to that
-// channel's current live stream) that generally allow embeds. Anything that
-// blocks falls back to OFFLINE + the pop-out.
-const TV_PRESETS: ReadonlyArray<{ label: string; src: string }> = [
-  { label: 'Yahoo Finance', src: 'https://www.youtube.com/embed/KQp-e_XQnDE' },
+// Verified live & embeddable 24/7 finance and world news feeds.
+// Channel IDs / @handles auto-resolve in main to the exact live videoId.
+const TV_PRESETS: ReadonlyArray<LivePreset> = [
+  { label: 'Yahoo Finance', src: '@YahooFinance', fallback: 'https://www.youtube.com/embed/KQp-e_XQnDE' },
   { label: 'Bloomberg', src: 'UCIALMKvObZNtJ6AmdCLP7Lg' },
-  { label: 'CNBC', src: 'UCrp_UI8XtuYfpiqluWLD7Lw' },
+  { label: 'Bitcoin Live', src: 'UCObE3J0qQ0DzcouV1w4DlGg' },
   { label: 'Sky News', src: 'UCoMdktPbSTixAyNGwb-UYkQ' },
   { label: 'DW News', src: 'UCknLrEdhRCp1aegoMqRaCZg' },
   { label: 'France 24', src: 'UCQfwfsi5VrQ8yKZ-UWmAEFg' },
   { label: 'Al Jazeera', src: 'UCNye-wNBqNL5ZzHSJj3l8Bg' },
-  { label: 'ABC News AU', src: 'UCVgO39Bk5sMo66-6o6Spn6Q' },
-  { label: 'LiveNOW FOX', src: 'UCJg9wBPyKMNA5sRDnvzmkdg' }
+  { label: 'NHK World', src: '@NHKWORLDJAPAN', fallback: 'UCSPEjw8F2nQDtmHAPMMT7_A' },
+  { label: 'CNA Asia', src: '@channelnewsasia', fallback: 'UCo8bcnLyZH8tBIH9V1mLgqQ' },
+  { label: 'LiveNOW FOX', src: 'UCJg9wBPyKMNA5sRDnvzmkdg' },
+  { label: 'NBC News', src: '@NBCNews', fallback: 'UCeY0bbntWzzVIaj2z3QigXg' },
+  { label: 'Euronews', src: '@euronews', fallback: 'UCSrZ3UV4jOidv8ppoVuvW9Q' }
 ];
+
+function safeHttpUrl(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  try {
+    const u = new URL(raw);
+    return u.protocol === 'http:' || u.protocol === 'https:' ? u.href : null;
+  } catch {
+    return null;
+  }
+}
 
 export function mountLiveTv(container: HTMLElement, ctx: AppContext, opts?: LiveTvOptions): void {
   if (!container) return;
+  const host = container as HTMLElement & { __liveTvDispose?: () => void };
+  host.__liveTvDispose?.();
 
   const settingsKey = opts?.settingsKey ?? 'liveTvUrl';
   const defaultUrl = opts?.defaultUrl ?? DEFAULT_LIVE_TV_URL;
-  const settingsUrl = ctx?.settings?.[settingsKey];
-  const currentRaw = (settingsUrl ?? defaultUrl) || '';
+  const PRESETS = opts?.presets ?? TV_PRESETS;
+  const savedUrl = (ctx?.settings?.[settingsKey] ?? '').trim();
+  // If a legacy saved URL belonged to a dead preset (e.g. old EarthCam IDs), start clean on defaultUrl
+  const LEGACY_DEAD = new Set([
+    'https://www.youtube.com/embed/z-jYdOIKcTQ',
+    'https://www.youtube.com/embed/M3EYAY2MftI',
+    'https://www.youtube.com/embed/u4UZ4UvZXrg',
+    'https://www.youtube.com/embed/1EiC9bvVGnk',
+    'https://www.youtube.com/embed/N609loYkFJo',
+    'UC2Sk0aXLq3ADkH_USGPKT_Q',
+    'UCrp_UI8XtuYfpiqluWLD7Lw'
+  ]);
+  const currentRaw = savedUrl && !LEGACY_DEAD.has(savedUrl) ? savedUrl : defaultUrl;
 
   // --- structure ---------------------------------------------------------
   const frameWrap = el('div', { class: 'live-tv__frame' });
-
-  // Shipboard receiver bezel. Both overlays are decorative and MUST stay
-  // pointer-events:none so the YouTube controls inside the iframe remain
-  // clickable. The iframe mounts into frameInner (not frameWrap), so it never
-  // replaces the overlays, and frameWrap.hidden in showFallback still hides all.
   const chLabel = settingsKey === 'monitorUrl' ? 'CH-03' : 'CH-01';
-  // Default chrome reads as a shipboard receiver; callers (e.g. the MONITOR tab)
-  // may override the prefix via opts.title to dress the same player differently.
   const hdPrefix = (opts?.title ?? '').trim() || 'SHIPBOARD RECEIVER';
   const tvOverlay = el('div', { class: 'live-tv__crt', 'aria-hidden': 'true' });
-  const tvHeader = el('div', { class: 'live-tv__bezel-hd', 'aria-hidden': 'true' },
+  const hdLabel = el('span', { class: 'live-tv__hd-label', text: hdPrefix + ' // ' + chLabel });
+  const tvHeader = el(
+    'div',
+    { class: 'live-tv__bezel-hd', 'aria-hidden': 'true' },
     el('span', { class: 'live-tv__led' }),
-    el('span', { class: 'live-tv__hd-label', text: hdPrefix + ' // ' + chLabel })
+    hdLabel
   );
   const frameInner = el('div', { class: 'live-tv__inner' });
   frameWrap.append(tvOverlay, tvHeader, frameInner);
@@ -170,14 +164,26 @@ export function mountLiveTv(container: HTMLElement, ctx: AppContext, opts?: Live
     type: 'button',
     title: 'Unmute the live stream',
     'aria-label': 'Unmute the live stream'
-  }, 'Unmute');
+  }, 'Unmute') as HTMLButtonElement;
+
+  const nextBtn = el('button', {
+    class: 'live-tv__btn live-tv__next',
+    type: 'button',
+    title: 'Next live feed'
+  }, 'Next ▸') as HTMLButtonElement;
+
+  const scanBtn = el('button', {
+    class: 'live-tv__btn live-tv__scan',
+    type: 'button',
+    title: 'Auto-cycle feeds every 45 seconds'
+  }, 'Scan') as HTMLButtonElement;
 
   const sourceInput = el('input', {
     class: 'live-tv__source-input',
     type: 'text',
     spellcheck: false,
     autocomplete: 'off',
-    placeholder: 'YouTube channel id or live URL',
+    placeholder: 'YouTube URL, @handle or channel id',
     'aria-label': 'Live stream source',
     value: currentRaw
   }) as HTMLInputElement;
@@ -186,37 +192,66 @@ export function mountLiveTv(container: HTMLElement, ctx: AppContext, opts?: Live
     class: 'live-tv__btn live-tv__save',
     type: 'button',
     title: 'Save this source'
-  }, 'Set');
+  }, 'Set') as HTMLButtonElement;
 
-  // Pop the current stream out to the system browser. ALWAYS available, because a
-  // stream that disables embedding (e.g. CNBC -> YouTube Error 153) shows YouTube's
-  // own error INSIDE the iframe, which we cannot detect cross-origin.
+  let resolvedWatchUrl: string | null = null;
   const popOutBtn = el('button', {
     class: 'live-tv__btn live-tv__popout',
     type: 'button',
     title: 'Open the current stream on YouTube'
-  }, 'Open ↗');
+  }, 'Open ↗') as HTMLButtonElement;
   popOutBtn.addEventListener('click', () => {
-    const target = toWatchUrl(sourceInput.value.trim() || defaultUrl);
+    const target = resolvedWatchUrl ?? toWatchUrl(sourceInput.value.trim() || defaultUrl);
     if (target && ctx?.bridge?.openExternal) void ctx.bridge.openExternal(target);
   });
 
-  const PRESETS = opts?.presets ?? TV_PRESETS;
+  let activePresetIdx = Math.max(0, PRESETS.findIndex((p) => p.src === currentRaw));
+  const presetBtns: HTMLButtonElement[] = [];
   const presets = el(
     'div',
     { class: 'live-tv__presets' },
-    ...PRESETS.map(({ label, src }) => {
-      const b = el('button', { class: 'live-tv__preset', type: 'button', title: 'Switch to ' + label }, label);
+    ...PRESETS.map((preset, idx) => {
+      const b = el('button', {
+        class: 'live-tv__preset',
+        type: 'button',
+        title: 'Switch to ' + preset.label
+      }, preset.label) as HTMLButtonElement;
       b.addEventListener('click', () => {
-        sourceInput.value = src;
-        applySource();
+        activePresetIdx = idx;
+        sourceInput.value = preset.src;
+        applySource(preset);
       });
+      presetBtns.push(b);
       return b;
     })
   );
 
+  presets.addEventListener(
+    'wheel',
+    (ev) => {
+      if (Math.abs(ev.deltaY) > Math.abs(ev.deltaX)) {
+        ev.preventDefault();
+        presets.scrollLeft += ev.deltaY;
+      }
+    },
+    { passive: false }
+  );
+
+  function syncPresetHighlight(src: string): void {
+    presetBtns.forEach((b, i) => {
+      const on = PRESETS[i].src === src || PRESETS[i].fallback === src;
+      b.classList.toggle('is-active', on);
+      if (on) {
+        activePresetIdx = i;
+        b.scrollIntoView({ behavior: 'smooth', block: 'nearest', inline: 'nearest' });
+      }
+    });
+  }
+
   const controls = el('div', { class: 'live-tv__controls' },
     unmuteBtn,
+    nextBtn,
+    scanBtn,
     popOutBtn,
     sourceInput,
     saveBtn
@@ -229,9 +264,12 @@ export function mountLiveTv(container: HTMLElement, ctx: AppContext, opts?: Live
     controls
   );
 
-  // --- iframe lifecycle --------------------------------------------------
+  // --- iframe lifecycle + main-process live resolution -------------------
   let iframe: HTMLIFrameElement | null = null;
   let watchdog: ReturnType<typeof setTimeout> | null = null;
+  let scanTimer: ReturnType<typeof setInterval> | null = null;
+  let scanning = false;
+  let loadSeq = 0;
 
   const clearWatchdog = (): void => {
     if (watchdog != null) {
@@ -240,7 +278,38 @@ export function mountLiveTv(container: HTMLElement, ctx: AppContext, opts?: Live
     }
   };
 
-  const showFallback = (rawUrl: string): void => {
+  const stepPreset = (persistChoice: boolean): void => {
+    if (PRESETS.length === 0) return;
+    activePresetIdx = (activePresetIdx + 1) % PRESETS.length;
+    const p = PRESETS[activePresetIdx];
+    sourceInput.value = p.src;
+    applySource(p, persistChoice);
+  };
+
+  nextBtn.addEventListener('click', () => stepPreset(true));
+  scanBtn.addEventListener('click', () => {
+    scanning = !scanning;
+    scanBtn.classList.toggle('is-active', scanning);
+    scanBtn.textContent = scanning ? 'Scan On' : 'Scan';
+    if (scanTimer) {
+      clearInterval(scanTimer);
+      scanTimer = null;
+    }
+    if (scanning) {
+      scanTimer = setInterval(() => {
+        if (!root.isConnected) {
+          if (scanTimer) {
+            clearInterval(scanTimer);
+            scanTimer = null;
+          }
+          return;
+        }
+        if (!document.hidden && !root.closest('[hidden]')) stepPreset(false);
+      }, AUTO_SCAN_MS);
+    }
+  });
+
+  const showFallback = (rawUrl: string, reason?: string): void => {
     clearWatchdog();
     if (iframe) {
       iframe.remove();
@@ -249,7 +318,7 @@ export function mountLiveTv(container: HTMLElement, ctx: AppContext, opts?: Live
     frameWrap.hidden = true;
     unmuteBtn.disabled = true;
 
-    const watchUrl = toWatchUrl(rawUrl);
+    const watchUrl = safeHttpUrl(resolvedWatchUrl ?? toWatchUrl(rawUrl));
     const link = el('a', {
       class: 'live-tv__fallback-link',
       href: watchUrl ?? '#',
@@ -257,61 +326,121 @@ export function mountLiveTv(container: HTMLElement, ctx: AppContext, opts?: Live
     }, 'open on YouTube');
     link.addEventListener('click', (ev) => {
       ev.preventDefault();
-      const target = watchUrl ?? rawUrl;
-      if (target && ctx?.bridge?.openExternal) {
-        void ctx.bridge.openExternal(target);
+      if (watchUrl && ctx?.bridge?.openExternal) {
+        void ctx.bridge.openExternal(watchUrl);
       }
     });
 
-    mount(fallback,
-      el('div', { class: 'live-tv__fallback-icon', 'aria-hidden': 'true' }, 'OFFLINE'),
-      el('div', { class: 'live-tv__fallback-msg' }, 'stream offline, ', link),
-      el('div', { class: 'live-tv__fallback-sub' }, 'or set a different source below')
+    const skipBtn = el('button', {
+      class: 'live-tv__btn',
+      type: 'button'
+    }, 'Try next live feed');
+    skipBtn.addEventListener('click', () => stepPreset(true));
+
+    mount(
+      fallback,
+      el('div', { class: 'live-tv__fallback-icon', 'aria-hidden': 'true' }, 'SIGNAL LOST'),
+      el('div', { class: 'live-tv__fallback-msg' }, (reason ? reason + ' · ' : 'stream offline · '), link),
+      el('div', { class: 'live-tv__fallback-sub' }, skipBtn)
     );
     fallback.hidden = false;
   };
 
-  const loadStream = (rawUrl: string): void => {
-    const embed = toEmbedUrl(rawUrl);
-    if (!embed) {
-      showFallback(rawUrl);
-      return;
-    }
-
+  const mountEmbedIframe = (embed: string, rawUrl: string): void => {
     clearWatchdog();
     fallback.hidden = true;
     frameWrap.hidden = false;
     unmuteBtn.disabled = false;
+    setUnmuteUI(false);
 
     const next = el('iframe', {
       class: 'live-tv__iframe',
       src: embed,
-      title: 'Live market stream',
+      title: 'Live stream',
       frameborder: '0',
-      // enable the YouTube IFrame API postMessage channel for unmute
       allow: 'autoplay; encrypted-media; picture-in-picture; fullscreen',
       allowfullscreen: true,
       referrerpolicy: 'strict-origin-when-cross-origin'
     }) as HTMLIFrameElement;
 
-    next.addEventListener('load', clearWatchdog);
-    // Best-effort belt and suspenders to the LOAD_TIMEOUT_MS watchdog, which is the
-    // real fallback trigger for cross-origin YouTube (the 'error' event rarely fires there).
-    next.addEventListener('error', () => showFallback(rawUrl));
+    next.addEventListener('load', () => {
+      if (iframe === next) clearWatchdog();
+    });
+    next.addEventListener('error', () => {
+      if (iframe === next) showFallback(rawUrl);
+    });
 
     if (iframe) iframe.remove();
     iframe = next;
     mount(frameInner, next);
 
-    // If the frame never loads (blocked / offline channel), fall back.
     watchdog = setTimeout(() => {
-      if (iframe === next) showFallback(rawUrl);
+      if (iframe === next) showFallback(rawUrl, 'stream timed out');
     }, LOAD_TIMEOUT_MS);
   };
 
-  // --- mute / unmute via the YouTube IFrame API postMessage protocol ------
-  // Streams start muted (autoplay rule). The button toggles: first click brings
-  // audio up, the next mutes again, so a loud feed can be silenced in place.
+  const loadStream = async (rawUrl: string, preset?: LivePreset, persistValue?: string): Promise<void> => {
+    const seq = ++loadSeq;
+    // Immediately clear prior watchdog + unmount prior iframe so old stream audio/timeouts stop.
+    clearWatchdog();
+    if (iframe) {
+      iframe.remove();
+      iframe = null;
+    }
+    setUnmuteUI(false);
+    unmuteBtn.disabled = true;
+
+    syncPresetHighlight(rawUrl);
+    resolvedWatchUrl = null;
+    const baseLabel = preset?.label ? `${hdPrefix} // ${preset.label}` : `${hdPrefix} // ${chLabel}`;
+    hdLabel.textContent = `${baseLabel} · TUNING...`;
+
+    const maybePersist = (): void => {
+      if (persistValue && persistValue !== (ctx?.settings?.[settingsKey] ?? '') && ctx?.updateSettings) {
+        void ctx.updateSettings({ [settingsKey]: persistValue }).catch(() => {});
+      }
+    };
+
+    // Main-process preflight resolver: turns @handle / UC... into the exact live
+    // /embed/<videoId> and catches offline / non-embeddable channels BEFORE loading.
+    if (ctx?.bridge?.resolveLiveStream) {
+      try {
+        const res = await ctx.bridge.resolveLiveStream(rawUrl, preset?.fallback);
+        if (seq !== loadSeq) return;
+        if (res && res.ok && res.embedUrl) {
+          resolvedWatchUrl = res.watchUrl ?? null;
+          hdLabel.textContent = preset?.label
+            ? `${hdPrefix} // ${preset.label}`
+            : res.title
+              ? `${hdPrefix} // ${res.title.slice(0, 34)}`
+              : `${hdPrefix} // ${chLabel}`;
+          mountEmbedIframe(res.embedUrl, rawUrl);
+          maybePersist();
+          return;
+        }
+        if (res && res.watchUrl) resolvedWatchUrl = res.watchUrl;
+        if (res && res.reason && res.reason !== 'dev:web mock pass-through') {
+          hdLabel.textContent = baseLabel;
+          showFallback(rawUrl, res.reason);
+          return;
+        }
+      } catch {
+        // Network/IPC hiccup: fall through to direct embed URL attempt
+      }
+    }
+
+    if (seq !== loadSeq) return;
+    hdLabel.textContent = baseLabel;
+    const embed = toEmbedUrl(rawUrl) ?? (preset?.fallback ? toEmbedUrl(preset.fallback) : null);
+    if (!embed) {
+      showFallback(rawUrl, 'invalid YouTube source');
+      return;
+    }
+    mountEmbedIframe(embed, rawUrl);
+    maybePersist();
+  };
+
+  // --- mute / unmute via YouTube IFrame API postMessage ------------------
   let unmuted = false;
   const setUnmuteUI = (on: boolean): void => {
     unmuted = on;
@@ -326,9 +455,9 @@ export function mountLiveTv(container: HTMLElement, ctx: AppContext, opts?: Live
     if (!win) return;
     const send = (func: string, args: unknown[] = []): void => {
       try {
-        win.postMessage(JSON.stringify({ event: 'command', func, args }), '*');
+        win.postMessage(JSON.stringify({ event: 'command', func, args }), 'https://www.youtube.com');
       } catch {
-        /* cross-origin postMessage can throw in odd hosts; ignore */
+        /* ignore */
       }
     };
     if (unmuted) {
@@ -336,7 +465,6 @@ export function mountLiveTv(container: HTMLElement, ctx: AppContext, opts?: Live
       setUnmuteUI(false);
       return;
     }
-    // unMute then setVolume so the click reliably brings audio up.
     send('unMute');
     send('setVolume', [100]);
     send('playVideo');
@@ -344,48 +472,51 @@ export function mountLiveTv(container: HTMLElement, ctx: AppContext, opts?: Live
   });
 
   // --- save / change source ----------------------------------------------
-  const applySource = (): void => {
+  const applySource = (preset?: LivePreset, persistChoice = true): void => {
     const value = sourceInput.value.trim();
     const rawUrl = value || defaultUrl;
+    const matched = preset ?? PRESETS.find((p) => p.src === rawUrl || p.fallback === rawUrl);
 
-    // a new stream starts muted again (autoplay rule): reset the toggle
     setUnmuteUI(false);
-
-    loadStream(rawUrl);
-
-    // persist (only if it actually changed). updateSettings is async + may be
-    // absent under odd contexts, so guard and swallow rejections.
-    if (value && value !== (ctx?.settings?.[settingsKey] ?? '') && ctx?.updateSettings) {
-      void ctx.updateSettings({ [settingsKey]: value }).catch(() => {
-        /* persistence is best-effort; the stream already switched */
-      });
-    }
+    void loadStream(rawUrl, matched, persistChoice && value ? value : undefined);
   };
 
-  saveBtn.addEventListener('click', applySource);
+  saveBtn.addEventListener('click', () => applySource(undefined, true));
   sourceInput.addEventListener('keydown', (ev) => {
     if ((ev as KeyboardEvent).key === 'Enter') {
       ev.preventDefault();
-      applySource();
+      applySource(undefined, true);
     }
   });
 
-  // --- go ----------------------------------------------------------------
+  host.__liveTvDispose = () => {
+    loadSeq++;
+    clearWatchdog();
+    if (scanTimer) {
+      clearInterval(scanTimer);
+      scanTimer = null;
+    }
+    scanning = false;
+    if (iframe) {
+      iframe.remove();
+      iframe = null;
+    }
+  };
+
   mount(container, root);
-  loadStream(currentRaw);
+  const initialPreset = PRESETS.find((p) => p.src === currentRaw || p.fallback === currentRaw);
+  void loadStream(currentRaw, initialPreset);
 }
 
-/**
- * Best-effort "open on YouTube" link target derived from the configured source:
- * a channel-live url -> the channel's live page; a video embed -> its watch url;
- * otherwise the original string (or null if empty).
- */
 export function toWatchUrl(raw: string | null | undefined): string | null {
   const input = (raw ?? '').trim();
   if (!input) return null;
 
   if (/^UC[\w-]{20,}$/.test(input)) {
     return `https://www.youtube.com/channel/${encodeURIComponent(input)}/live`;
+  }
+  if (/^@[\w.-]{2,}$/.test(input)) {
+    return `https://www.youtube.com/@${encodeURIComponent(input.slice(1))}/live`;
   }
 
   let url: URL;

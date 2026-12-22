@@ -167,8 +167,10 @@ export function createChatRelay(win: BrowserWindow): ChatRelay {
 
   return {
     connect(t: string): void {
-      if (disposed || typeof t !== 'string' || !t) return;
-      topic = t;
+      if (disposed || typeof t !== 'string') return;
+      const clean = t.trim();
+      if (!clean || clean.length > 128 || /[+#\0\r\n]/.test(clean)) return;
+      topic = clean;
       brokerIndex = 0;
       attempt = 0;
       consecutiveFails = 0;

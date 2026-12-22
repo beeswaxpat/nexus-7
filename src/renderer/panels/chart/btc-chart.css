@@ -1,40 +1,95 @@
-/* Co-located styles for the BTC candlestick chart (lightweight-charts v5).
-   The chart canvas is sized by ResizeObserver in btc-chart.ts; this just makes
-   the host fill its grid cell and gives the lib a positioned, clipped box. */
+/* Interactive multi-asset neon candlestick chart (lightweight-charts v5). */
 
 .btc-chart {
   position: relative;
   width: 100%;
   height: 100%;
-  min-height: 0; /* allow the chart to shrink inside a CSS grid track */
+  min-height: 0;
   overflow: hidden;
 }
 
-/* The element lightweight-charts mounts its canvases into. */
 .btc-chart__canvas {
   position: absolute;
   inset: 0;
 }
 
-/* Corner label naming the charted pair (always Coinbase BTC-USD). Pointer-events
-   none so the chart stays fully interactive underneath. */
-.btc-chart__label {
+/* Floating top bar over the chart canvas: pair badge on left, timeframe pills on right */
+.btc-chart__bar {
   position: absolute;
-  top: 4px;
-  left: 6px;
-  z-index: 3;
+  top: 2px;
+  left: 4px;
+  right: 4px;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
   pointer-events: none;
-  font-family: var(--font-display, sans-serif);
-  font-size: 10px;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
-  color: var(--accent, #00ff9c);
-  opacity: 0.8;
-  text-shadow: 0 0 8px color-mix(in srgb, var(--accent, #00ff9c) 45%, transparent);
 }
 
-/* Shown when no candles have arrived yet (or data is empty). Removed on first
-   setData. pointer-events:none so it never blocks the chart underneath. */
+.btc-chart__label {
+  pointer-events: auto;
+  appearance: none;
+  border: 0;
+  padding: 2px 4px;
+  border-radius: 4px;
+  background: color-mix(in srgb, var(--bg, #04050c) 74%, transparent);
+  font-family: var(--font-display, sans-serif);
+  font-size: 9px;
+  letter-spacing: 0.11em;
+  text-transform: uppercase;
+  color: var(--accent, #00f0ff);
+  text-shadow: 0 0 8px color-mix(in srgb, var(--accent, #00f0ff) 45%, transparent);
+  cursor: pointer;
+  flex: 0 1 auto;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  transition: background 120ms ease, color 120ms ease;
+}
+.btc-chart__label.is-alt:hover {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+.btc-chart__tfs {
+  pointer-events: auto;
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+  gap: 1px;
+  padding: 1px 2px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--bg, #04050c) 78%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 18%, transparent);
+}
+
+.btc-chart__tf {
+  appearance: none;
+  border: 0;
+  background: transparent;
+  color: var(--text-faint, #526084);
+  font-family: var(--font-mono, monospace);
+  font-size: 8.5px;
+  letter-spacing: 0.04em;
+  padding: 1px 3px;
+  border-radius: 3px;
+  cursor: pointer;
+  transition: color 120ms ease, background 120ms ease;
+}
+.btc-chart__tf:hover {
+  color: var(--text);
+}
+.btc-chart__tf.is-active {
+  color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  text-shadow: 0 0 6px var(--glow-soft);
+}
+.btc-chart__ema.is-active {
+  color: var(--neon-violet, #a855f7);
+  background: color-mix(in srgb, var(--neon-violet, #a855f7) 18%, transparent);
+}
+
 .btc-chart__empty {
   position: absolute;
   inset: 0;
@@ -46,6 +101,6 @@
   font-size: 0.8rem;
   letter-spacing: 0.08em;
   text-transform: uppercase;
-  color: var(--accent, #00ff9c);
-  opacity: 0.55;
+  color: var(--accent, #00f0ff);
+  opacity: 0.6;
 }

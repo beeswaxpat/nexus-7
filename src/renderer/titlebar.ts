@@ -9,6 +9,7 @@ import type { AppContext } from './app-context';
 import type { SourceStatus } from '../shared/types';
 import { el } from './core/dom';
 import { openSettings } from './core/settings-panel';
+import { openCommandPalette } from './core/command-palette';
 
 /**
  * The data sources shown as LEDs, in display order. `sources` lists the
@@ -34,12 +35,14 @@ function ago(ms: number): string {
 
 export function mountTitlebar(container: HTMLElement, ctx: AppContext): void {
   if (!container) return;
+  const host = container as HTMLElement & { __titlebarDispose?: () => void };
+  host.__titlebarDispose?.();
 
   const brand = el('div', { class: 'titlebar__brand' },
     el('span', { class: 'titlebar__dot', 'aria-hidden': 'true' }),
     el('span', { class: 'titlebar__name', text: 'NEXUS-7' }),
-    // Animated neon/lava wordmark (CSS does the flowing-gradient + glow work).
-    el('span', { class: 'titlebar__fable', text: 'FABLE 5.1' })
+    // Animated Gemini Neon prismatic plasma wordmark.
+    el('span', { class: 'titlebar__neon', text: 'GEMINI NEON' })
   );
 
   // --- source-health LEDs ----------------------------------------------------
@@ -76,7 +79,7 @@ export function mountTitlebar(container: HTMLElement, ctx: AppContext): void {
       }
     }
   };
-  ctx.store?.subscribe?.('statuses', renderLeds);
+  const unsubStatuses = ctx.store?.subscribe?.('statuses', renderLeds);
 
   const mkBtn = (cls: string, glyph: string, title: string, onClick: () => void): HTMLElement => {
     const b = el('button', {
@@ -94,7 +97,19 @@ export function mountTitlebar(container: HTMLElement, ctx: AppContext): void {
   );
   const maxBtn = mkBtn('titlebar__btn--max', '□', 'Maximize', () => ctx.bridge.toggleMaximizeWindow?.());
 
+  const cmdBtn = el('button', {
+    class: 'titlebar__cmd',
+    type: 'button',
+    title: 'Command Palette (Ctrl+K)',
+    'aria-label': 'Open Command Palette (Ctrl+K)'
+  },
+    el('span', { class: 'titlebar__cmd-icon', text: '⌘' }),
+    el('span', { class: 'titlebar__cmd-key', text: 'CTRL+K' })
+  );
+  cmdBtn.addEventListener('click', () => openCommandPalette(ctx));
+
   const controls = el('div', { class: 'titlebar__controls' },
+    cmdBtn,
     mkBtn('titlebar__btn--settings', '⚙', 'Settings', () => openSettings(ctx)),
     fsBtn,
     mkBtn('titlebar__btn--min', '–', 'Minimize', () => ctx.bridge.minimizeWindow?.()),
@@ -105,13 +120,14 @@ export function mountTitlebar(container: HTMLElement, ctx: AppContext): void {
   container.replaceChildren(brand, leds, controls);
 
   // Windows convention: double-click the bar to maximize / restore.
-  container.addEventListener('dblclick', (e) => {
+  const onDblClick = (e: MouseEvent): void => {
     if ((e.target as HTMLElement | null)?.closest('.titlebar__controls')) return;
     ctx.bridge.toggleMaximizeWindow?.();
-  });
+  };
+  container.addEventListener('dblclick', onDblClick);
 
   // Reflect maximize state on the button (also catches OS snap / double-click).
-  ctx.bridge.onMaximizeState?.((on) => {
+  const offMax = ctx.bridge.onMaximizeState?.((on) => {
     maxBtn.textContent = on ? '❐' : '□';
     const label = on ? 'Restore' : 'Maximize';
     maxBtn.title = label;
@@ -119,7 +135,7 @@ export function mountTitlebar(container: HTMLElement, ctx: AppContext): void {
   });
 
   // Reflect fullscreen state on the button (also catches F11 / OS-driven changes).
-  ctx.bridge.onFullscreenState?.((on) => {
+  const offFs = ctx.bridge.onFullscreenState?.((on) => {
     fsBtn.classList.toggle('is-active', on);
     const label = on ? 'Exit fullscreen (F11)' : 'Fullscreen (F11)';
     fsBtn.title = label;
@@ -127,10 +143,19 @@ export function mountTitlebar(container: HTMLElement, ctx: AppContext): void {
   });
 
   // F11 toggles true fullscreen from anywhere in the app.
-  window.addEventListener('keydown', (e) => {
+  const onKeyDown = (e: KeyboardEvent): void => {
     if (e.key === 'F11') {
       e.preventDefault();
       ctx.bridge.toggleFullscreen?.();
     }
-  });
+  };
+  window.addEventListener('keydown', onKeyDown);
+
+  host.__titlebarDispose = () => {
+    unsubStatuses?.();
+    offMax?.();
+    offFs?.();
+    container.removeEventListener('dblclick', onDblClick);
+    window.removeEventListener('keydown', onKeyDown);
+  };
 }

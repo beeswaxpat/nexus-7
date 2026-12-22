@@ -11,6 +11,7 @@ import './styles/effects.css';
 import { getBridge } from './bridge';
 import { store } from './state/store';
 import { initSettings } from './state/settings';
+import { defaultSettings } from '../shared/constants';
 import { createContext } from './app-context';
 import { startFeeds } from './feeds';
 import { resolve } from './core/dom';
@@ -25,6 +26,9 @@ import { mountOverlays } from './panels/overlays/overlay-root';
 import { initLayoutSwap } from './core/layout-swap';
 import { mountColResize } from './core/col-resize';
 import { mountTitlebar } from './titlebar';
+import { initTheme } from './core/theme';
+import { mountAlerts } from './core/alerts';
+import { initCommandPalette } from './core/command-palette';
 
 // Run one top-level mount in isolation: a throw inside any panel body (malformed
 // settings, garbage feed data, chat/crypto init) or a missing dynamic mount target
@@ -42,8 +46,14 @@ function safeMount(label: string, fn: () => void): void {
 async function boot(): Promise<void> {
   const bridge = getBridge();
 
-  // settings first (panels read ctx.settings synchronously)
-  const settings = await initSettings(bridge);
+  // settings first (panels read ctx.settings synchronously). Fall back to built-in
+  // defaults if IPC fails so boot never white-screens.
+  let settings = defaultSettings();
+  try {
+    settings = await initSettings(bridge);
+  } catch (err) {
+    console.error('[nexus] initSettings failed; using built-in defaults', err);
+  }
 
   // feeds: instant snapshot then live pushes into the store. Never let a snapshot
   // hiccup blank the UI; panels still mount and fill from the live pushes.
@@ -54,6 +64,9 @@ async function boot(): Promise<void> {
   }
 
   const ctx = createContext(bridge, store, settings);
+
+  // apply persisted cyberpunk theme preset immediately before mounting panels
+  safeMount('theme', () => initTheme(ctx));
 
   // custom titlebar (frameless window controls)
   safeMount('titlebar', () => mountTitlebar(resolve('#titlebar'), ctx));
@@ -76,8 +89,10 @@ async function boot(): Promise<void> {
 
   // enable drag-and-drop panel swapping (restores any saved arrangement)
   safeMount('layout-swap', () => initLayoutSwap(ctx));
+  safeMount('alerts', () => mountAlerts(ctx));
+  safeMount('command-palette', () => initCommandPalette(ctx));
 
-  console.info('[nexus] renderer booted.');
+  console.info('[nexus] renderer booted (Gemini Neon).');
 }
 
 // Global last-resort guards: surface any uncaught renderer error or unhandled

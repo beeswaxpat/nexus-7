@@ -1,37 +1,52 @@
-// Live BTC candlestick chart via lightweight-charts
-// v5: createChart -> chart.addSeries(CandlestickSeries, opts). History comes from
-// ctx.bridge.onCandlesInit (and store.candles for the instant snapshot paint); the
-// live bar comes from ctx.bridge.onCandleUpdate. A ResizeObserver keeps the canvas
-// matched to its grid cell. Transform-free, null-safe: the renderer also runs in a
-// plain browser via dev:web with mocked data, so every external call is guarded and
-// out-of-order / duplicate candles (which lightweight-charts throws on) are filtered.
-// Signature FROZEN.
+// Multi-asset, multi-timeframe neon candlestick chart via lightweight-charts v5.
+//   - Timeframe pills: 1m, 5m, 15m, 1H, 4H, 1D
+//   - Click any row in STONKS / CRYPTO or any coin in the bottom ticker to inspect
+//     its live candles (Coinbase Exchange for crypto, Yahoo crumb-free chart API
+//     for stocks and non-Coinbase crypto), or click the asset pill to snap back to BTC.
+//   - Subtle translucent volume histogram along the bottom + toggleable neon EMA-20 line.
+//   - BTC 1m streams live tick-by-tick over the Coinbase WebSocket feed; other
+//     assets/intervals refresh every 60s. Removes the old document.body MutationObserver.
 
 import {
   CandlestickSeries,
   ColorType,
+  HistogramSeries,
+  LineSeries,
   createChart,
   type CandlestickData,
-  type DeepPartial,
   type ChartOptions,
+  type DeepPartial,
+  type HistogramData,
   type IChartApi,
   type ISeriesApi,
+  type LineData,
   type Time,
   type UTCTimestamp
 } from 'lightweight-charts';
 
 import type { AppContext } from '../../app-context';
-import type { Candle } from '../../../shared/types';
+import type { Candle, ChartInterval } from '../../../shared/types';
+import { DEFAULT_CENTER_KEY } from '../../../shared/constants';
+import { CHART_SELECT } from '../../core/events';
 import './btc-chart.css';
 
-// NEXUS-7 neon palette for candles (matches the green/red accents used across the
-// reaction system). Up = neon green, down = neon magenta-red.
-const UP_COLOR = '#00ff9c';
+const UP_COLOR = '#22ffaa';
 const DOWN_COLOR = '#ff3b6b';
-const GRID_COLOR = 'rgba(120, 200, 255, 0.06)'; // faint cyan grid, no geometry shift
-const TEXT_COLOR = 'rgba(170, 220, 255, 0.55)';
+const UP_VOL = 'rgba(34, 255, 170, 0.22)';
+const DOWN_VOL = 'rgba(255, 59, 107, 0.22)';
+const EMA_COLOR = '#a855f7';
+const GRID_COLOR = 'rgba(120, 200, 255, 0.06)';
+const TEXT_COLOR = 'rgba(170, 220, 255, 0.58)';
 
-/** Chart options: dark transparent layout, faint grid, time-visible scale. */
+const INTERVALS: ReadonlyArray<{ id: ChartInterval; label: string }> = [
+  { id: '1m', label: '1m' },
+  { id: '5m', label: '5m' },
+  { id: '15m', label: '15m' },
+  { id: '1h', label: '1H' },
+  { id: '4h', label: '4H' },
+  { id: '1d', label: '1D' }
+];
+
 function chartOptions(): DeepPartial<ChartOptions> {
   return {
     layout: {
@@ -48,8 +63,6 @@ function chartOptions(): DeepPartial<ChartOptions> {
       timeVisible: true,
       secondsVisible: false,
       borderColor: 'rgba(120, 200, 255, 0.15)',
-      // fixed spacing so the view shows the most recent bars at a readable width
-      // instead of fitContent squashing all ~300 candles into the cell.
       barSpacing: 9,
       minBarSpacing: 3,
       rightOffset: 6
@@ -58,18 +71,15 @@ function chartOptions(): DeepPartial<ChartOptions> {
       borderColor: 'rgba(120, 200, 255, 0.15)'
     },
     crosshair: {
-      // thin neon crosshair lines; purely cosmetic
-      vertLine: { color: 'rgba(0, 255, 156, 0.35)', width: 1, labelBackgroundColor: '#0a0f14' },
-      horzLine: { color: 'rgba(0, 255, 156, 0.35)', width: 1, labelBackgroundColor: '#0a0f14' }
+      vertLine: { color: 'rgba(0, 240, 255, 0.42)', width: 1, labelBackgroundColor: '#090c1a' },
+      horzLine: { color: 'rgba(0, 240, 255, 0.42)', width: 1, labelBackgroundColor: '#090c1a' }
     },
-    // No fixed width/height: the ResizeObserver drives sizing from the grid cell.
     autoSize: false,
     handleScale: true,
     handleScroll: true
   };
 }
 
-/** Map our shared Candle (time in SECONDS) to a lightweight-charts CandlestickData. */
 function toCandle(c: Candle): CandlestickData<Time> {
   return {
     time: c.time as UTCTimestamp,
@@ -80,7 +90,27 @@ function toCandle(c: Candle): CandlestickData<Time> {
   };
 }
 
-/** True only if every OHLC field + the time are finite numbers (drop junk/mocks). */
+function toVolume(c: Candle): HistogramData<Time> {
+  return {
+    time: c.time as UTCTimestamp,
+    value: typeof c.volume === 'number' && Number.isFinite(c.volume) ? c.volume : 0,
+    color: c.close >= c.open ? UP_VOL : DOWN_VOL
+  };
+}
+
+/** 20-period Exponential Moving Average over sorted candles. */
+function computeEma(candles: readonly Candle[], period = 20): LineData<Time>[] {
+  if (candles.length < 3) return [];
+  const k = 2 / (period + 1);
+  let ema = candles[0].close;
+  const out: LineData<Time>[] = [];
+  for (let i = 0; i < candles.length; i++) {
+    ema = i === 0 ? candles[i].close : candles[i].close * k + ema * (1 - k);
+    out.push({ time: candles[i].time as UTCTimestamp, value: ema });
+  }
+  return out;
+}
+
 function isValid(c: Candle | null | undefined): c is Candle {
   return (
     !!c &&
@@ -92,45 +122,102 @@ function isValid(c: Candle | null | undefined): c is Candle {
   );
 }
 
-/**
- * Sanitize a history array for setData: drop invalid bars, sort ascending by time,
- * and dedupe (keep the last bar per timestamp). lightweight-charts requires strictly
- * ascending, unique times and throws otherwise, which the mock feed can violate.
- */
 function sanitizeHistory(candles: readonly Candle[]): Candle[] {
   const byTime = new Map<number, Candle>();
   for (const c of candles) {
-    if (isValid(c)) byTime.set(c.time, c); // later entry wins on duplicate time
+    if (isValid(c)) byTime.set(c.time, c);
   }
   return [...byTime.values()].sort((a, b) => a.time - b.time);
 }
 
+function normalizeChartKey(raw: string): string {
+  const k = (raw || DEFAULT_CENTER_KEY).trim();
+  if (k.toLowerCase() === 'coingecko:btc') return DEFAULT_CENTER_KEY;
+  return k;
+}
+
+function defaultSymFor(key: string, ctx?: AppContext): string {
+  const low = key.toLowerCase();
+  const quotes = [...(ctx?.store?.get?.('crypto') ?? []), ...(ctx?.store?.get?.('stocks') ?? [])];
+  const hit = quotes.find((q) => q?.key?.toLowerCase() === low);
+  if (hit?.symbol) return hit.symbol.toUpperCase();
+  if (low === 'coingecko:bitcoin' || low === 'coingecko:btc') return 'BTC';
+  if (low === 'coingecko:ethereum') return 'ETH';
+  if (low === 'coingecko:solana') return 'SOL';
+  if (low === 'coingecko:ripple') return 'XRP';
+  if (low === 'coingecko:hyperliquid') return 'HYPE';
+  const id = key.includes(':') ? key.slice(key.indexOf(':') + 1) : key;
+  return id.toUpperCase();
+}
+
 export function mountBtcChart(container: HTMLElement, ctx: AppContext): void {
-  // Null-safe: in dev:web a panel could be mounted before its cell exists.
   if (!container) return;
 
-  // Dedicated host so lightweight-charts owns a clean, absolutely-positioned box
-  // and our empty-state label can sit on top without the lib clearing it.
+  // Tear down any previous mount on this container cleanly (no document.body MO).
+  const prevDispose = (container as HTMLElement & { __chartDispose?: () => void }).__chartDispose;
+  prevDispose?.();
+
+  let activeKey = normalizeChartKey(ctx?.settings?.chartAsset || DEFAULT_CENTER_KEY);
+  let activeSymbol = defaultSymFor(activeKey, ctx);
+  let activeInterval: ChartInterval = ctx?.settings?.chartInterval ?? '1m';
+  let showEma = ctx?.settings?.chartShowEma !== false;
+  let disposed = false;
+  let loadingAsset = false;
+
+  const isLiveBtc1m = (): boolean =>
+    activeKey.toLowerCase() === DEFAULT_CENTER_KEY && activeInterval === '1m';
+
   const host = document.createElement('div');
   host.className = 'btc-chart__canvas';
+
   const empty = document.createElement('div');
   empty.className = 'btc-chart__empty';
   empty.textContent = 'awaiting candles';
-  // Corner label so it is unmistakable WHAT this chart shows. The candle stream is
-  // always Coinbase BTC-USD, independent of the user-chosen center asset.
-  const label = document.createElement('div');
-  label.className = 'btc-chart__label';
-  label.textContent = 'BITCOIN · BTC/USD';
-  label.setAttribute('aria-hidden', 'true');
-  // ONE root node so layout-swap can move the whole chart (canvas + empty note +
-  // label) between slots, and so the ResizeObserver follows it wherever it goes.
+
+  // Sleek glass top bar: active pair badge (click resets to BTC) + timeframe pills + EMA toggle
+  const assetBtn = document.createElement('button');
+  assetBtn.className = 'btc-chart__label';
+  assetBtn.type = 'button';
+
+  const tfWrap = document.createElement('div');
+  tfWrap.className = 'btc-chart__tfs';
+  const tfBtns = new Map<ChartInterval, HTMLButtonElement>();
+  for (const tf of INTERVALS) {
+    const b = document.createElement('button');
+    b.className = 'btc-chart__tf';
+    b.type = 'button';
+    b.textContent = tf.label;
+    b.addEventListener('click', () => {
+      if (tf.id === activeInterval) return;
+      activeInterval = tf.id;
+      syncHeader();
+      void ctx?.updateSettings?.({ chartInterval: activeInterval }).catch(() => undefined);
+      void loadActive();
+    });
+    tfBtns.set(tf.id, b);
+    tfWrap.append(b);
+  }
+
+  const emaBtn = document.createElement('button');
+  emaBtn.className = 'btc-chart__tf btc-chart__ema';
+  emaBtn.type = 'button';
+  emaBtn.textContent = 'EMA';
+  emaBtn.title = 'Toggle 20-period neon EMA line';
+  tfWrap.append(emaBtn);
+
+  const bar = document.createElement('div');
+  bar.className = 'btc-chart__bar';
+  bar.append(assetBtn, tfWrap);
+
   const root = document.createElement('div');
   root.className = 'btc-chart';
-  root.append(host, empty, label);
+  root.append(host, empty, bar);
   container.replaceChildren(root);
 
   let chart: IChartApi;
   let series: ISeriesApi<'Candlestick'>;
+  let volSeries: ISeriesApi<'Histogram'>;
+  let emaSeries: ISeriesApi<'Line'>;
   try {
     chart = createChart(host, chartOptions());
     series = chart.addSeries(CandlestickSeries, {
@@ -140,22 +227,80 @@ export function mountBtcChart(container: HTMLElement, ctx: AppContext): void {
       wickDownColor: DOWN_COLOR,
       borderVisible: false
     });
+    volSeries = chart.addSeries(HistogramSeries, {
+      priceFormat: { type: 'volume' },
+      priceScaleId: 'vol',
+      priceLineVisible: false,
+      lastValueVisible: false
+    });
+    chart.priceScale('vol').applyOptions({
+      scaleMargins: { top: 0.82, bottom: 0 }
+    });
+    emaSeries = chart.addSeries(LineSeries, {
+      color: EMA_COLOR,
+      lineWidth: 1,
+      priceLineVisible: false,
+      lastValueVisible: false,
+      crosshairMarkerVisible: false
+    });
   } catch (err) {
-    // Charting failed to init (e.g. zero-size container in a headless context).
-    // Leave the empty-state label and bail rather than crash the renderer.
     console.error('[btc-chart] failed to create chart', err);
     return;
   }
 
-  // Track the last applied bar time so live updates never go backwards (which
-  // would make lightweight-charts throw). Equal time = in-place update of the
-  // current bar; greater time = a new bar; lesser time = stale, ignored.
   let lastTime = -Infinity;
   let hasData = false;
+  let currentBars: Candle[] = [];
+  let reqSeq = 0;
 
-  // True while the user has scrolled back into history. Reconciles and new bars
-  // only snap the view to real time when the user is already at the live edge,
-  // so a 5-minute reconcile never yanks them away from what they were reading.
+  function syncHeader(): void {
+    const isBtc = activeKey.toLowerCase() === DEFAULT_CENTER_KEY;
+    const suffix = activeKey.startsWith('yahoo:') ? '' : '/USD';
+    assetBtn.textContent = isBtc ? 'BTC/USD' : `${activeSymbol}${suffix} ↺`;
+    assetBtn.title = isBtc
+      ? 'Click any row in STONKS, CRYPTO or ticker to chart it'
+      : 'Click to snap back to Bitcoin';
+    assetBtn.classList.toggle('is-alt', !isBtc);
+    for (const [id, b] of tfBtns) {
+      b.classList.toggle('is-active', id === activeInterval);
+    }
+    emaBtn.classList.toggle('is-active', showEma);
+  }
+  syncHeader();
+
+  assetBtn.addEventListener('click', () => {
+    if (activeKey.toLowerCase() === DEFAULT_CENTER_KEY) return;
+    activeKey = DEFAULT_CENTER_KEY;
+    activeSymbol = 'BTC';
+    syncHeader();
+    void ctx?.updateSettings?.({ chartAsset: activeKey }).catch(() => undefined);
+    void loadActive();
+  });
+
+  emaBtn.addEventListener('click', () => {
+    showEma = !showEma;
+    emaSeries.applyOptions({ visible: showEma });
+    if (showEma && currentBars.length >= 3) {
+      emaSeries.setData(computeEma(currentBars, 20));
+    }
+    syncHeader();
+    void ctx?.updateSettings?.({ chartShowEma: showEma }).catch(() => undefined);
+  });
+  emaSeries.applyOptions({ visible: showEma });
+
+  const clearSeries = (): void => {
+    currentBars = [];
+    lastTime = -Infinity;
+    hasData = false;
+    try {
+      series.setData([]);
+      volSeries.setData([]);
+      emaSeries.setData([]);
+    } catch {
+      /* ignore */
+    }
+  };
+
   const atLiveEdge = (): boolean => {
     try {
       const pos = chart.timeScale().scrollPosition();
@@ -165,97 +310,180 @@ export function mountBtcChart(container: HTMLElement, ctx: AppContext): void {
     }
   };
 
-  const setHistory = (candles: readonly Candle[] | null | undefined): void => {
-    if (!candles || candles.length === 0) return;
-    const clean = sanitizeHistory(candles);
-    if (clean.length === 0) return;
-    const follow = !hasData || atLiveEdge();
+  const applySeries = (clean: Candle[], forceFollow = false): void => {
+    if (disposed || clean.length === 0) return;
+    currentBars = clean;
+    const follow = forceFollow || !hasData || atLiveEdge();
     try {
       series.setData(clean.map(toCandle));
+      volSeries.setData(clean.map(toVolume));
+      emaSeries.setData(computeEma(clean, 20));
       lastTime = clean[clean.length - 1].time;
       hasData = true;
       empty.style.display = 'none';
-      // keep the latest bars in view at the fixed bar spacing (NOT fitContent,
-      // which would squash the whole history into the cell).
       if (follow) chart.timeScale().scrollToRealTime();
     } catch (err) {
       console.error('[btc-chart] setData failed', err);
     }
   };
 
+  const setHistory = (candles: readonly Candle[] | null | undefined, forceFollow = false): void => {
+    if (disposed || !candles || candles.length === 0) return;
+    const clean = sanitizeHistory(candles);
+    if (clean.length === 0) return;
+    applySeries(clean, forceFollow);
+  };
+
   const applyTick = (candle: Candle | null | undefined): void => {
-    if (!isValid(candle)) return;
-    // Reject bars older than the last one we drew; allow same (update) or newer.
+    if (disposed || loadingAsset || !isLiveBtc1m() || !isValid(candle)) return;
     if (candle.time < lastTime) return;
     const isNewBar = Number.isFinite(lastTime) && candle.time > lastTime;
     const follow = isNewBar && atLiveEdge();
     try {
       series.update(toCandle(candle));
+      if (typeof candle.volume === 'number') volSeries.update(toVolume(candle));
+      if (isNewBar || currentBars.length === 0) {
+        currentBars.push(candle);
+        if (currentBars.length > 360) currentBars.shift();
+      } else {
+        currentBars[currentBars.length - 1] = candle;
+      }
+      if (showEma && currentBars.length >= 3) {
+        const ema = computeEma(currentBars, 20);
+        if (ema.length > 0) emaSeries.update(ema[ema.length - 1]);
+      }
       lastTime = candle.time;
       if (!hasData) {
         hasData = true;
         empty.style.display = 'none';
       }
-      // a brand-new minute bar: keep the view tracking real time so it visibly
-      // moves, unless the user has scrolled back into history.
       if (follow) chart.timeScale().scrollToRealTime();
     } catch (err) {
       console.error('[btc-chart] update failed', err);
     }
   };
 
-  // Instant paint from whatever snapshot the store already holds, then live feeds.
-  // Guard ctx/bridge/store individually so a partial context never throws here.
-  if (ctx?.store) {
+  async function loadActive(silent = false): Promise<void> {
+    if (disposed) return;
+    const seq = ++reqSeq;
+    if (!silent) {
+      loadingAsset = true;
+      clearSeries();
+    }
+    // BTC 1m immediately paints from the live store snapshot
+    if (isLiveBtc1m()) {
+      const snap = ctx?.store?.get('candles');
+      if (snap && snap.length > 0) {
+        loadingAsset = false;
+        setHistory(snap, !silent);
+        return;
+      }
+    }
+    if (!ctx?.bridge?.fetchChartHistory) {
+      loadingAsset = false;
+      return;
+    }
+    if (!silent) {
+      empty.textContent = `loading ${activeSymbol} ${activeInterval}...`;
+      empty.style.display = '';
+    }
     try {
-      setHistory(ctx.store.get('candles'));
-    } catch (err) {
-      console.error('[btc-chart] snapshot read failed', err);
+      const res = await ctx.bridge.fetchChartHistory(activeKey, activeSymbol, activeInterval);
+      if (disposed || seq !== reqSeq) return;
+      loadingAsset = false;
+      const clean = res && res.ok && Array.isArray(res.candles) ? sanitizeHistory(res.candles) : [];
+      if (clean.length > 0) {
+        if (res.symbol && res.symbol.toUpperCase() !== activeSymbol) {
+          activeSymbol = res.symbol.toUpperCase();
+          syncHeader();
+        }
+        applySeries(clean, !silent);
+      } else if (!silent) {
+        empty.textContent = res?.error || `no chart data for ${activeSymbol}`;
+        empty.style.display = '';
+      }
+    } catch {
+      if (disposed || seq !== reqSeq) return;
+      loadingAsset = false;
+      if (!silent) {
+        empty.textContent = `chart fetch failed (${activeSymbol})`;
+        empty.style.display = '';
+      }
     }
   }
 
-  const offInit = ctx?.bridge?.onCandlesInit?.((c) => setHistory(c));
+  // Initial load
+  void loadActive(false);
+
+  // Live Coinbase BTC 1m push channels (applied only while viewing BTC 1m)
+  const offInit = ctx?.bridge?.onCandlesInit?.((c) => {
+    if (!disposed && isLiveBtc1m()) {
+      loadingAsset = false;
+      setHistory(c);
+    }
+  });
   const offUpdate = ctx?.bridge?.onCandleUpdate?.((c) => applyTick(c));
 
-  // Keep the canvas sized to its grid cell. Round + clamp so we never feed the
-  // chart a fractional or negative dimension. Apply once up front in case the
-  // observer's first callback is deferred past the initial layout.
+  // Periodic silent refresh for non-live assets/timeframes (60s)
+  const refreshTimer = window.setInterval(() => {
+    if (!disposed && !document.hidden && !isLiveBtc1m()) void loadActive(true);
+  }, 60_000);
+
+  // Listen for asset clicks from STONKS / CRYPTO rows, bottom ticker, or Command Palette
+  const onSelect = (e: Event): void => {
+    const d = (e as CustomEvent<{ key?: string; symbol?: string; interval?: ChartInterval }>).detail;
+    if (!d) return;
+    let changed = false;
+    if (typeof d.key === 'string' && d.key.length > 0) {
+      const normKey = normalizeChartKey(d.key);
+      if (normKey !== activeKey) {
+        activeKey = normKey;
+        activeSymbol = (d.symbol || defaultSymFor(normKey, ctx)).toUpperCase();
+        changed = true;
+      }
+    }
+    if (d.interval && d.interval !== activeInterval) {
+      activeInterval = d.interval;
+      changed = true;
+    }
+    if (!changed) return;
+    syncHeader();
+    void ctx?.updateSettings?.({ chartAsset: activeKey, chartInterval: activeInterval }).catch(() => undefined);
+    void loadActive(false);
+  };
+  window.addEventListener(CHART_SELECT, onSelect);
+
   const resize = (width: number, height: number): void => {
     const w = Math.max(0, Math.floor(width));
     const h = Math.max(0, Math.floor(height));
     if (w === 0 || h === 0) return;
     try {
       chart.applyOptions({ width: w, height: h });
-    } catch (err) {
-      console.error('[btc-chart] resize failed', err);
+    } catch {
+      /* ignore */
     }
   };
 
   const ro = new ResizeObserver((entries) => {
     for (const entry of entries) {
-      const rect = entry.contentRect;
-      resize(rect.width, rect.height);
+      resize(entry.contentRect.width, entry.contentRect.height);
     }
   });
   ro.observe(root);
-  // Initial sizing from the current box (ResizeObserver also fires once on observe,
-  // but this covers environments where layout is already settled).
   resize(root.clientWidth, root.clientHeight);
 
-  // Best-effort teardown if the host element is ever removed from the DOM. Keeps
-  // the WS-fed chart from leaking a detached canvas + observer during dev HMR.
-  const mo = new MutationObserver(() => {
-    if (!root.isConnected) {
-      try {
-        ro.disconnect();
-        mo.disconnect();
-        offInit?.();
-        offUpdate?.();
-        chart.remove();
-      } catch {
-        /* already torn down */
-      }
+  (container as HTMLElement & { __chartDispose?: () => void }).__chartDispose = () => {
+    disposed = true;
+    reqSeq++;
+    try {
+      window.clearInterval(refreshTimer);
+      window.removeEventListener(CHART_SELECT, onSelect);
+      ro.disconnect();
+      offInit?.();
+      offUpdate?.();
+      chart.remove();
+    } catch {
+      /* ignore */
     }
-  });
-  mo.observe(document.body, { childList: true, subtree: true });
+  };
 }

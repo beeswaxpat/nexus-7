@@ -25,6 +25,22 @@ export const LAYOUT_RESET = 'nexus:layout-reset';
 export const LAYOUT_CHANGED = 'nexus:layout-changed';
 /** Ask col-resize to restore the default left-column box weights. */
 export const LEFTFLEX_RESET = 'nexus:leftflex-reset';
+/** Fired after settings.theme changes (detail: { theme }). */
+export const THEME_CHANGED = 'nexus:theme-changed';
+/** Fired after settings.audioReactive toggles. */
+export const AUDIO_REACTIVE_CHANGED = 'nexus:audio-reactive-changed';
+/** Ask the chart panel to switch to a specific asset (detail: { key, symbol, name }). */
+export const CHART_SELECT = 'nexus:chart-select';
+/** Fired after settings.alerts changes. */
+export const ALERTS_CHANGED = 'nexus:alerts-changed';
+/** Open the alert creator modal for an asset (detail: { key, symbol, price }). */
+export const ALERT_PROMPT = 'nexus:alert-prompt';
+/** Send a command to the Globe scene (detail: { action: 'jump' | 'tour', reg?: string }). */
+export const GLOBE_COMMAND = 'nexus:globe-command';
+/** Switch the right-column active tab (detail: { tab }). */
+export const TAB_SELECT = 'nexus:tab-select';
+/** Toggle Jukebox play/pause or pick a station (detail: { action: 'toggle' | 'station', name?: string }). */
+export const JUKEBOX_COMMAND = 'nexus:jukebox-command';
 
 /** Broadcast a window CustomEvent (no-op outside a DOM). */
 export function emit(name: string, detail?: unknown): void {

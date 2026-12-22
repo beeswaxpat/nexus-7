@@ -20,7 +20,7 @@ import { fetchCandles, openLiveTicker } from './adapters/coinbase-candles';
 import { fetchQuoteByPair } from './adapters/dexscreener';
 import { fetchSats } from './adapters/celestrak';
 
-const timers: NodeJS.Timeout[] = [];
+const timers = new Set<NodeJS.Timeout>();
 let disposeLiveTicker: (() => void) | null = null;
 /** Kept so notifySettingsChanged can re-run jobs without threading the window through. */
 let activeWin: BrowserWindow | null = null;
@@ -258,38 +258,65 @@ async function jobCandlesReconcile(win: BrowserWindow): Promise<void> {
   }
 }
 
+let notifyTimer: ReturnType<typeof setTimeout> | null = null;
+let schedulerRunId = 0;
+let cryptoSeq = 0;
+let stocksSeq = 0;
+
 /**
  * Run `fn` (after an optional first delay), then re-arm a jittered timer that
- * reschedules itself. The first run is immediate by default so the snapshot fills
- * fast; jobs sharing an upstream pass a small `firstDelayMs` so they do not land on
- * the same second at boot.
+ * reschedules itself AFTER `fn` settles so overlapping runs never stack.
  */
 function every(intervalMs: number, fn: () => void | Promise<void>, firstDelayMs = 0): void {
-  const run = (): void => {
-    void fn();
-    const handle = setTimeout(run, jitter(intervalMs));
-    timers.push(handle);
+  const runId = schedulerRunId;
+  const runAndRearm = async (): Promise<void> => {
+    if (runId !== schedulerRunId) return;
+    try {
+      await fn();
+    } catch {
+      /* each job handles its own status push */
+    }
+    if (runId !== schedulerRunId) return;
+    arm(jitter(intervalMs));
+  };
+  const arm = (delayMs: number): void => {
+    if (runId !== schedulerRunId) return;
+    const handle = setTimeout(() => {
+      timers.delete(handle);
+      void runAndRearm();
+    }, delayMs);
+    timers.add(handle);
   };
   if (firstDelayMs > 0) {
-    timers.push(setTimeout(run, firstDelayMs));
+    arm(firstDelayMs);
     return;
   }
-  void fn();
-  const handle = setTimeout(run, jitter(intervalMs));
-  timers.push(handle);
+  void runAndRearm();
 }
 
 /** Boot stagger for the ticker: it shares CoinGecko with the crypto job. */
 const TICKER_BOOT_DELAY_MS = 4_000;
 
 /**
- * Start every polling job and open the live candle ticker. Safe to call once
- * after the window is created. Call stopScheduler() on shutdown.
+ * Start every polling job and open the live candle ticker. Idempotent: stops
+ * any prior scheduler cleanly before starting.
  */
 export function startScheduler(win: BrowserWindow): void {
+  stopScheduler();
+  const runId = ++schedulerRunId;
   activeWin = win;
-  every(POLL.crypto, () => jobCrypto(win));
-  every(POLL.stocks, () => jobStocks(win));
+  every(POLL.crypto, () => {
+    const seq = ++cryptoSeq;
+    return jobCrypto(win).then(() => {
+      if (seq !== cryptoSeq || runId !== schedulerRunId) return;
+    });
+  });
+  every(POLL.stocks, () => {
+    const seq = ++stocksSeq;
+    return jobStocks(win).then(() => {
+      if (seq !== stocksSeq || runId !== schedulerRunId) return;
+    });
+  });
   every(POLL.fng, () => jobFng(win));
   every(POLL.news, () => jobNews(win));
   // staggered: two CoinGecko calls in the same second trip the free-tier limiter
@@ -300,28 +327,36 @@ export function startScheduler(win: BrowserWindow): void {
 
   // live BTC candle: push each in-progress bar as it updates
   disposeLiveTicker = openLiveTicker((candle) => {
+    if (runId !== schedulerRunId) return;
     cache.upsertCandle(candle);
     send(win, IPC.PUSH_CANDLE_UPDATE, candle);
   });
 }
 
 /**
- * Re-run the asset-bearing jobs NOW because settings changed (e.g. a friend added or
- * removed an asset). The jobs read getSettings() fresh on every call, so this simply
- * fires crypto (incl. DEX) + stocks immediately instead of waiting up to a full poll
- * interval. Safe to call repeatedly; a no-op if the scheduler is not running. The
- * regular jittered timers keep running on their own cadence afterward.
+ * Debounced immediate refresh when settings change (e.g. adding/removing assets).
  */
 export function notifySettingsChanged(): void {
   if (!activeWin || activeWin.isDestroyed()) return;
-  void jobCrypto(activeWin);
-  void jobStocks(activeWin);
+  if (notifyTimer) clearTimeout(notifyTimer);
+  const win = activeWin;
+  notifyTimer = setTimeout(() => {
+    notifyTimer = null;
+    if (win.isDestroyed()) return;
+    void jobCrypto(win);
+    void jobStocks(win);
+  }, 250);
 }
 
 /** Stop all timers and close the live ticker (call on app shutdown / reload). */
 export function stopScheduler(): void {
+  schedulerRunId++;
+  if (notifyTimer) {
+    clearTimeout(notifyTimer);
+    notifyTimer = null;
+  }
   for (const t of timers) clearTimeout(t);
-  timers.length = 0;
+  timers.clear();
   if (disposeLiveTicker) {
     disposeLiveTicker();
     disposeLiveTicker = null;

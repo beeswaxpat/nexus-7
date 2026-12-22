@@ -88,7 +88,7 @@ export function mountChatPanel(container: HTMLElement, ctx: AppContext): void {
   let incomingCount = 0;
   let incomingNotified = false;
 
-  let room: ChatRoom = readRoom();
+  let room: ChatRoom = readRoom(ctx);
 
   // --- structure -----------------------------------------------------------
   const dot = el('span', { class: 'chat__dot', 'aria-hidden': 'true' });
@@ -120,8 +120,12 @@ export function mountChatPanel(container: HTMLElement, ctx: AppContext): void {
   }
   refreshRoomBtn();
 
+  let connSeq = 0;
+  let pendingUsernamePrompt: Promise<string | null> | null = null;
+
   /** Tear down the socket and rejoin on the current room's topic/key. */
   function rejoin(note: string): void {
+    connSeq++;
     stopAutoMessage();
     try {
       mqtt?.disconnect();
@@ -130,9 +134,8 @@ export function mountChatPanel(container: HTMLElement, ctx: AppContext): void {
     }
     mqtt = null;
     key = null;
-    // drop any pending passphrase prompt from the old room (its promise just
-    // never resolves; the private path re-prompts fresh when needed)
-    list.querySelectorAll('.chat__prompt').forEach((c) => c.remove());
+    // Drop only passphrase prompts from the old room (leave any callsign prompt intact).
+    list.querySelectorAll('.chat__prompt--pass').forEach((c) => c.remove());
     setStatus('connecting');
     if (note) addSystem(note);
     void connect();
@@ -140,7 +143,7 @@ export function mountChatPanel(container: HTMLElement, ctx: AppContext): void {
 
   roomBtn.addEventListener('click', () => {
     room = room === 'private' ? 'public' : 'private';
-    saveRoom(room);
+    saveRoom(ctx, room);
     refreshRoomBtn();
     rejoin(
       room === 'public'
@@ -158,12 +161,15 @@ export function mountChatPanel(container: HTMLElement, ctx: AppContext): void {
     addSystem(next ? `callsign set to ${next}` : 'callsign cleared, you will be asked on the next send');
   };
   const onPassphraseReset = (): void => {
-    clearPassphrase();
-    if (room === 'private') {
-      rejoin('private passphrase cleared, enter a new one to rejoin');
-    } else {
-      addSystem('private passphrase cleared');
-    }
+    void (async () => {
+      await clearPassphrase(ctx);
+      if (disposed) return;
+      if (room === 'private') {
+        rejoin('private passphrase cleared, enter a new one to rejoin');
+      } else {
+        addSystem('private passphrase cleared');
+      }
+    })();
   };
   const onChaosChanged = (): void => startAutoMessage(); // re-reads chaos.autoMessage
   window.addEventListener(USERNAME_CHANGED, onUsernameChanged);
@@ -209,8 +215,9 @@ export function mountChatPanel(container: HTMLElement, ctx: AppContext): void {
   const submit = (): void => {
     const text = input.value.trim();
     if (!text) return;
-    input.value = '';
-    void send(text);
+    void send(text).then((sent) => {
+      if (sent && input.value.trim() === text) input.value = '';
+    });
   };
   sendBtn.addEventListener('click', submit);
   input.addEventListener('keydown', (ev) => {
@@ -267,43 +274,44 @@ export function mountChatPanel(container: HTMLElement, ctx: AppContext): void {
   }
 
   // --- send path -----------------------------------------------------------
-  async function send(text: string): Promise<void> {
+  async function send(text: string): Promise<boolean> {
     const body = (text ?? '').trim();
-    if (!body || disposed) return;
+    if (!body || disposed) return false;
 
     // first-send: ensure we have a username
     if (!username) {
       const name = await promptUsername();
-      if (!name) return;
+      if (!name || disposed) return false;
       username = name;
       persistUsername(name);
     }
     if (!key || !mqtt) {
       addSystem('not connected yet, message not sent');
-      return;
+      return false;
     }
 
     const msg: ChatMessage = { user: username, text: body, ts: Date.now() };
     try {
       const payload = await encryptMsg(key, msg);
-      // A successful publish only happens on a live connection (c.connected), so
-      // correct the badge if it is lagging behind a slow/dropped SUBACK.
+      if (disposed || !mqtt) return false;
       const published = mqtt.publish(payload);
-      if (published && status !== 'connected') setStatus('connected');
-      // optimistic local echo (QoS 0 has no delivery receipt, and most public
-      // brokers do not echo a client's own publish back to it)
+      if (!published) {
+        addSystem('not connected, message not sent');
+        return false;
+      }
+      if (status !== 'connected') setStatus('connected');
       addMessage(msg);
+      return true;
     } catch (err) {
       console.error('[chat] encrypt/publish failed', err);
       addSystem('could not send that message');
+      return false;
     }
   }
 
   // --- incoming ------------------------------------------------------------
-  async function onPayload(payload: Uint8Array): Promise<void> {
-    if (!key || disposed) return;
-    // fixed-window flood guard: drop excess incoming payloads before paying for a
-    // decrypt + DOM append when the broker is firehosing the public topic
+  async function onPayload(payload: Uint8Array, seq: number, activeKey: CryptoKey): Promise<void> {
+    if (disposed || seq !== connSeq) return;
     const now = Date.now();
     if (now - incomingWindowStart >= INCOMING_WINDOW_MS) {
       incomingWindowStart = now;
@@ -312,51 +320,58 @@ export function mountChatPanel(container: HTMLElement, ctx: AppContext): void {
     }
     incomingCount++;
     if (incomingCount > INCOMING_MAX) {
-      // surface at most one notice per window, then stay quiet until it resets
       if (!incomingNotified) {
         incomingNotified = true;
         addSystem('incoming messages rate-limited');
       }
       return;
     }
-    const msg = await decryptMsg(key, payload);
-    if (!msg) return; // wrong passphrase / not our payload: ignore silently
-    // We just received and decrypted a real message, so we are definitely connected.
-    // If the badge is lagging on "connecting"/"error" (e.g. a slow/dropped SUBACK),
-    // correct it now that traffic is proven to flow.
+    const msg = await decryptMsg(activeKey, payload);
+    if (!msg || disposed || seq !== connSeq) return;
     if (status !== 'connected') setStatus('connected');
-    // ignore our own echo if a broker happens to reflect it (we already echoed)
     if (msg.user === username && username.length > 0) return;
     addMessage(msg);
   }
 
   // --- connection bootstrap -----------------------------------------------
   async function connect(): Promise<void> {
-    // the public room never prompts: its phrase is baked into the app
-    const passphrase = room === 'public' ? PUBLIC_PASSPHRASE : await ensurePassphrase();
-    if (!passphrase || disposed) {
+    const seq = ++connSeq;
+    const targetRoom = room;
+    const passphrase = targetRoom === 'public' ? PUBLIC_PASSPHRASE : await ensurePassphrase();
+    if (disposed || seq !== connSeq) return;
+    if (!passphrase) {
       setStatus('error');
-      addSystem('no passphrase set, chat is offline');
+      const retryBtn = el('button', { class: 'chat__btn', type: 'button', text: 'Enter passphrase' });
+      retryBtn.addEventListener('click', () => rejoin(''));
+      const row = el(
+        'div',
+        { class: 'chat__msg chat__msg--system' },
+        el('span', { class: 'chat__text', text: 'no passphrase set, chat is offline ' }),
+        retryBtn
+      );
+      appendRow(row);
       return;
     }
 
+    let derivedKey: CryptoKey;
     let topic: string;
     try {
-      key = await deriveKey(passphrase);
+      derivedKey = await deriveKey(passphrase);
+      if (disposed || seq !== connSeq) return;
       topic = await deriveTopic(passphrase);
     } catch (err) {
+      if (disposed || seq !== connSeq) return;
       console.error('[chat] key/topic derivation failed', err);
       setStatus('error');
       addSystem('could not derive the chat key');
       return;
     }
-    if (disposed) return;
+    if (disposed || seq !== connSeq) return;
 
-    // Say once per join which room this is: a fresh launch lands in PUBLIC with an
-    // empty list, and nothing else tells the user who can read what they type.
+    key = derivedKey;
     if (list.childElementCount === 0) {
       addSystem(
-        room === 'public'
+        targetRoom === 'public'
           ? 'PUBLIC room: anyone running NEXUS-7 can read this. GO PRIVATE for a passphrase room.'
           : 'PRIVATE room: only people with your passphrase can read this.'
       );
@@ -364,8 +379,10 @@ export function mountChatPanel(container: HTMLElement, ctx: AppContext): void {
 
     mqtt = createMqttClient({
       topic,
-      onMessage: (payload) => void onPayload(payload),
-      onStatus: (s) => setStatus(s)
+      onMessage: (payload) => void onPayload(payload, seq, derivedKey),
+      onStatus: (s) => {
+        if (!disposed && seq === connSeq) setStatus(s);
+      }
     });
 
     startAutoMessage();
@@ -391,10 +408,10 @@ export function mountChatPanel(container: HTMLElement, ctx: AppContext): void {
 
   /** Read the saved passphrase, or show the first-run inline prompt to set one. */
   async function ensurePassphrase(): Promise<string | null> {
-    const saved = readPassphrase();
+    const saved = await readPassphrase(ctx);
     if (saved) return saved;
     const entered = await promptPassphrase();
-    if (entered) savePassphrase(entered);
+    if (entered) await savePassphrase(ctx, entered);
     return entered;
   }
 
@@ -431,7 +448,7 @@ export function mountChatPanel(container: HTMLElement, ctx: AppContext): void {
         type: 'button'
       }, 'Connect') as HTMLButtonElement;
 
-      const card = el('div', { class: 'chat__prompt' },
+      const card = el('div', { class: 'chat__prompt chat__prompt--pass' },
         el('div', { class: 'chat__prompt-title', text: 'Enter the shared passphrase' }),
         el('div', {
           class: 'chat__prompt-note',
@@ -459,9 +476,10 @@ export function mountChatPanel(container: HTMLElement, ctx: AppContext): void {
     });
   }
 
-  /** Inline username prompt (first send). Persisted via settings + a local cache. */
+  /** Inline username prompt (first send, deduplicated). */
   function promptUsername(): Promise<string | null> {
-    return new Promise((resolve) => {
+    if (pendingUsernamePrompt) return pendingUsernamePrompt;
+    pendingUsernamePrompt = new Promise((resolve) => {
       const field = el('input', {
         class: 'chat__prompt-input',
         type: 'text',
@@ -476,13 +494,14 @@ export function mountChatPanel(container: HTMLElement, ctx: AppContext): void {
         type: 'button'
       }, 'Set') as HTMLButtonElement;
 
-      const card = el('div', { class: 'chat__prompt' },
+      const card = el('div', { class: 'chat__prompt chat__prompt--user' },
         el('div', { class: 'chat__prompt-title', text: 'Pick a callsign' }),
         el('div', { class: 'chat__prompt-note', text: 'Shown next to your messages.' }),
         el('div', { class: 'chat__prompt-row' }, field, ok)
       );
 
       const finish = (value: string | null): void => {
+        pendingUsernamePrompt = null;
         card.remove();
         resolve(value);
       };
@@ -498,6 +517,7 @@ export function mountChatPanel(container: HTMLElement, ctx: AppContext): void {
       list.scrollTop = list.scrollHeight;
       field.focus();
     });
+    return pendingUsernamePrompt;
   }
 
   function persistUsername(name: string): void {
@@ -512,6 +532,7 @@ export function mountChatPanel(container: HTMLElement, ctx: AppContext): void {
   // --- teardown ------------------------------------------------------------
   host.__chatCleanup = () => {
     disposed = true;
+    connSeq++;
     window.removeEventListener(USERNAME_CHANGED, onUsernameChanged);
     window.removeEventListener(PASSPHRASE_RESET, onPassphraseReset);
     window.removeEventListener(CHAOS_CHANGED, onChaosChanged);
@@ -536,7 +557,9 @@ export function mountChatPanel(container: HTMLElement, ctx: AppContext): void {
  * (no passphrase coordination needed); an explicit prior choice of 'private' is
  * honored. The private room is the passphrase-gated channel the user opts into.
  */
-function readRoom(): ChatRoom {
+function readRoom(ctx: AppContext): ChatRoom {
+  const fromSettings = ctx?.settings?.chatRoom;
+  if (fromSettings === 'private' || fromSettings === 'public') return fromSettings;
   try {
     return localStorage.getItem(ROOM_KEY) === 'private' ? 'private' : 'public';
   } catch {
@@ -544,16 +567,36 @@ function readRoom(): ChatRoom {
   }
 }
 
-function saveRoom(room: ChatRoom): void {
+function saveRoom(ctx: AppContext, room: ChatRoom): void {
   try {
     localStorage.setItem(ROOM_KEY, room);
   } catch {
-    /* storage may be unavailable; the room just will not persist */
+    /* ignore */
+  }
+  try {
+    if (ctx?.updateSettings) {
+      void ctx.updateSettings({ chatRoom: room }).then(
+        (next) => {
+          if (next) ctx.settings = next;
+        },
+        () => undefined
+      );
+    }
+  } catch {
+    /* ignore */
   }
 }
 
-/** Read the locally stored passphrase (localStorage only). */
-function readPassphrase(): string {
+/** Read the locally stored passphrase (Electron safeStorage first, localStorage fallback). */
+async function readPassphrase(ctx: AppContext): Promise<string> {
+  try {
+    if (ctx?.bridge?.getChatPassphrase) {
+      const s = await ctx.bridge.getChatPassphrase();
+      if (typeof s === 'string' && s.trim().length > 0) return s.trim();
+    }
+  } catch {
+    /* fallback to localStorage */
+  }
   try {
     return (localStorage.getItem(PASSPHRASE_KEY) ?? '').trim();
   } catch {
@@ -561,18 +604,44 @@ function readPassphrase(): string {
   }
 }
 
-function savePassphrase(value: string): void {
+async function savePassphrase(ctx: AppContext, value: string): Promise<void> {
+  if (ctx?.bridge?.setChatPassphrase) {
+    try {
+      const ok = await ctx.bridge.setChatPassphrase(value);
+      if (ok) {
+        // Never leave a plaintext copy in localStorage once DPAPI safeStorage succeeded.
+        try {
+          localStorage.removeItem(PASSPHRASE_KEY);
+        } catch {
+          /* ignore */
+        }
+        return;
+      }
+    } catch {
+      /* ignore */
+    }
+    // In Electron, do not silently downgrade to plaintext localStorage.
+    return;
+  }
+  // Browser-only dev:web fallback (no Electron safeStorage available).
   try {
     localStorage.setItem(PASSPHRASE_KEY, value);
   } catch {
-    /* storage may be unavailable; chat just will not persist the phrase */
+    /* ignore */
   }
 }
 
 /** Forget the stored passphrase (Settings: reset private room). */
-function clearPassphrase(): void {
+async function clearPassphrase(ctx: AppContext): Promise<void> {
   try {
     localStorage.removeItem(PASSPHRASE_KEY);
+  } catch {
+    /* ignore */
+  }
+  try {
+    if (ctx?.bridge?.clearChatPassphrase) {
+      await ctx.bridge.clearChatPassphrase();
+    }
   } catch {
     /* ignore */
   }
