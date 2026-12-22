@@ -1,6 +1,6 @@
 {
   "name": "nexus-7",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "NEXUS-7: cyberpunk crypto and stock dashboard (Electron + Vite + TypeScript).",
   "private": true,
   "author": "beeswaxpat",
@@ -32,7 +32,7 @@
     "build": "tsc -p tsconfig.main.json && vite build",
     "icon": "node scripts/make-icon.mjs",
     "check-seed": "node scripts/check-seed.mjs",
-    "build:exe": "npm run check-seed && npm run build && npm run icon && electron-builder --win portable",
+    "build:exe": "npm run check-seed && npm run icon && npm run build && electron-builder --win portable",
     "selftest": "node scripts/selftest-all.mjs",
     "test": "vitest run",
     "test:watch": "vitest"

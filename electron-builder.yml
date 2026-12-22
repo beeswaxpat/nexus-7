@@ -1,9 +1,9 @@
 # electron-builder config: build NEXUS-7 as ONE portable Windows .exe.
 # Portable target = a single self-extracting exe (no installer, no admin): the
 # friend double-clicks it and it runs. requestedExecutionLevel: asInvoker keeps it
-# out of UAC (runs as the current user). Icon is build/icon.ico (a valid 256x256
-# PNG-in-ICO authored by scripts/make-icon.mjs); if that file is ever missing,
-# electron-builder falls back to the default Electron icon and the build succeeds.
+# out of UAC (runs as the current user). Icon is build/icon.ico (a multi-size
+# Windows icon authored by scripts/make-icon.mjs from assets/icon-source.png);
+# if that file is ever missing, electron-builder falls back to the default Electron icon.
 appId: com.nexus7.dashboard
 productName: NEXUS-7
 copyright: NEXUS-7
@@ -26,6 +26,7 @@ files:
   - '!resources/seed-settings.buddy.json'
   - '!resources/asset-registry.json'
   - assets/**
+  - '!assets/icon-source.png'
 
 # Compress the app payload so the single exe stays small.
 compression: maximum

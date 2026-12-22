@@ -31,7 +31,8 @@ const HANDLE_CHANNELS = [
   IPC.ASSET_REMOVE,
   IPC.SETTINGS_GET,
   IPC.SETTINGS_SET,
-  IPC.OPEN_EXTERNAL
+  IPC.OPEN_EXTERNAL,
+  IPC.WINDOW_GET_STATE
 ] as const;
 
 const ON_CHANNELS = [
@@ -162,6 +163,10 @@ export function registerIpc(win: BrowserWindow): void {
   });
 
   // --- window controls (frameless custom titlebar) -------------------------
+  ipcMain.handle(IPC.WINDOW_GET_STATE, (e) => {
+    if (!isMainFrame(win, e)) return { maximized: false, fullscreen: false };
+    return { maximized: win.isMaximized(), fullscreen: win.isFullScreen() };
+  });
   ipcMain.on(IPC.WINDOW_MINIMIZE, (e) => {
     if (isMainFrame(win, e)) win.minimize();
   });

@@ -44,9 +44,14 @@ const JPEG_QUALITY = 0.82;
 let openEl: HTMLElement | null = null;
 let closeOpenSettings: (() => void) | null = null;
 
-/** Maintainer credit shown in the About card. */
+/** Build-injected version from package.json (Vite / Vitest define). */
+declare const __APP_VERSION__: string | undefined;
+const APP_VERSION = typeof __APP_VERSION__ === 'string' && __APP_VERSION__ ? __APP_VERSION__ : '0.2.1';
+
+/** Maintainer credit and release page shown in the About section. */
 const GH_HANDLE = 'beeswaxpat';
 const GH_URL = 'https://github.com/beeswaxpat';
+const RELEASES_URL = 'https://github.com/beeswaxpat/nexus-7/releases/latest';
 const GH_AVATAR = 'https://github.com/beeswaxpat.png?size=160';
 /** Neon sigil shown if the GitHub avatar cannot load (e.g. offline). */
 const SIGIL_FALLBACK =
@@ -55,18 +60,18 @@ const SIGIL_FALLBACK =
     "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'><polygon points='32,4 56,18 56,46 32,60 8,46 8,18' fill='none' stroke='#22e3ff' stroke-width='2'/><text x='32' y='41' font-family='monospace' font-size='18' fill='#22e3ff' text-anchor='middle'>N7</text></svg>"
   );
 
-/** Open the maintainer's GitHub profile in the system browser (never navigate the app). */
-function openProfile(ctx: AppContext | null | undefined): void {
+/** Open a URL in the system browser (never navigate the app window). */
+function openExternalUrl(ctx: AppContext | null | undefined, url: string): void {
   try {
     if (ctx?.bridge?.openExternal) {
-      void ctx.bridge.openExternal(GH_URL);
+      void ctx.bridge.openExternal(url);
       return;
     }
   } catch {
     /* ignore */
   }
   try {
-    window.open(GH_URL, '_blank', 'noopener');
+    window.open(url, '_blank', 'noopener,noreferrer');
   } catch {
     /* ignore */
   }
@@ -271,12 +276,20 @@ export function openSettings(ctx: AppContext): void {
       el('div', { class: 'nx-set-about__link', text: 'github.com/' + GH_HANDLE })
     )
   ) as HTMLButtonElement;
-  aboutBtn.addEventListener('click', () => openProfile(ctx));
+  aboutBtn.addEventListener('click', () => openExternalUrl(ctx, GH_URL));
+
+  const versionRow = actionRow(
+    `NEXUS-7 v${APP_VERSION}`,
+    'Opens GitHub Releases in your browser. No automatic background update checks.',
+    'Check for updates',
+    () => openExternalUrl(ctx, RELEASES_URL)
+  );
 
   const aboutSection = el(
     'section',
     { class: 'nx-set-section' },
     el('div', { class: 'nx-set-section-label', text: 'ABOUT' }),
+    versionRow,
     aboutBtn
   );
 

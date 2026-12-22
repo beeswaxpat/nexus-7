@@ -127,20 +127,35 @@ export function mountTitlebar(container: HTMLElement, ctx: AppContext): void {
   container.addEventListener('dblclick', onDblClick);
 
   // Reflect maximize state on the button (also catches OS snap / double-click).
-  const offMax = ctx.bridge.onMaximizeState?.((on) => {
+  const applyMaxState = (on: boolean): void => {
     maxBtn.textContent = on ? '❐' : '□';
     const label = on ? 'Restore' : 'Maximize';
     maxBtn.title = label;
     maxBtn.setAttribute('aria-label', label);
-  });
+  };
+  const offMax = ctx.bridge.onMaximizeState?.(applyMaxState);
 
   // Reflect fullscreen state on the button (also catches F11 / OS-driven changes).
-  const offFs = ctx.bridge.onFullscreenState?.((on) => {
+  const applyFsState = (on: boolean): void => {
     fsBtn.classList.toggle('is-active', on);
     const label = on ? 'Exit fullscreen (F11)' : 'Fullscreen (F11)';
     fsBtn.title = label;
     fsBtn.setAttribute('aria-label', label);
-  });
+  };
+  const offFs = ctx.bridge.onFullscreenState?.(applyFsState);
+
+  // Sync initial window state explicitly after subscribing so a window launched
+  // maximized does not miss the one-shot did-finish-load push during async boot.
+  let disposed = false;
+  void ctx.bridge.getWindowState?.()
+    .then((state) => {
+      if (disposed || !state) return;
+      applyMaxState(!!state.maximized);
+      applyFsState(!!state.fullscreen);
+    })
+    .catch(() => {
+      /* ignore */
+    });
 
   // F11 toggles true fullscreen from anywhere in the app.
   const onKeyDown = (e: KeyboardEvent): void => {
@@ -152,6 +167,7 @@ export function mountTitlebar(container: HTMLElement, ctx: AppContext): void {
   window.addEventListener('keydown', onKeyDown);
 
   host.__titlebarDispose = () => {
+    disposed = true;
     unsubStatuses?.();
     offMax?.();
     offFs?.();

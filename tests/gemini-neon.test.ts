@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi } from 'vitest';
 import { evaluateAlerts } from '../src/renderer/core/alerts';
 import { normalizeTheme, THEMES } from '../src/renderer/core/theme';
 import { audioBus, resetAudioBus } from '../src/renderer/core/audio-bus';
@@ -6,6 +6,9 @@ import { HUB_META, refreshHubStatuses, type HubStatus } from '../src/renderer/pa
 import { aggregate4h, resolveCryptoSymbol } from '../src/main/data/adapters/chart-candles';
 import { defaultSettings } from '../src/shared/constants';
 import { update as updateSettingsState } from '../src/renderer/state/settings';
+import { mountTitlebar } from '../src/renderer/titlebar';
+import { openSettings } from '../src/renderer/core/settings-panel';
+import type { AppContext } from '../src/renderer/app-context';
 import type { AssetQuote, Candle, PriceAlert } from '../src/shared/types';
 
 function makeQuote(key: string, symbol: string, price: number | null): AssetQuote {
@@ -173,5 +176,49 @@ describe('settings defaults and deep merge', () => {
     expect(after.leftFlex?.friend).toBe(3);
     expect(after.leftFlex?.owner).toBe(1);
     expect(after.leftFlex?.chart).toBe(1.5);
+  });
+});
+
+describe('v0.2.1 titlebar boot sync and settings About', () => {
+  it('syncs maximize and fullscreen buttons immediately from bridge.getWindowState', async () => {
+    const host = document.createElement('div');
+    const ctx = {
+      settings: defaultSettings(),
+      store: { subscribe: () => () => {} },
+      bridge: {
+        getWindowState: async () => ({ maximized: true, fullscreen: true }),
+        onMaximizeState: () => () => {},
+        onFullscreenState: () => () => {}
+      }
+    } as unknown as AppContext;
+
+    mountTitlebar(host, ctx);
+    await Promise.resolve();
+    await Promise.resolve();
+
+    const maxBtn = host.querySelector<HTMLButtonElement>('.titlebar__btn--max');
+    const fsBtn = host.querySelector<HTMLButtonElement>('.titlebar__btn--fullscreen');
+    expect(maxBtn?.textContent).toBe('❐');
+    expect(maxBtn?.title).toBe('Restore');
+    expect(fsBtn?.classList.contains('is-active')).toBe(true);
+    (host as HTMLElement & { __titlebarDispose?: () => void }).__titlebarDispose?.();
+  });
+
+  it('shows current app version and opens GitHub Releases from Settings About', () => {
+    const openExternal = vi.fn(async () => ({ ok: true }));
+    const ctx = {
+      settings: defaultSettings(),
+      bridge: { openExternal }
+    } as unknown as AppContext;
+
+    openSettings(ctx);
+    const backdrop = document.querySelector('.nx-set-backdrop');
+    expect(backdrop?.textContent).toContain('NEXUS-7 v0.2.1');
+    const buttons = Array.from(document.querySelectorAll<HTMLButtonElement>('.nx-set-btn'));
+    const updatesBtn = buttons.find((b) => b.textContent === 'Check for updates');
+    expect(updatesBtn).toBeDefined();
+    updatesBtn?.click();
+    expect(openExternal).toHaveBeenCalledWith('https://github.com/beeswaxpat/nexus-7/releases/latest');
+    document.querySelector<HTMLButtonElement>('.nx-set-close')?.click();
   });
 });

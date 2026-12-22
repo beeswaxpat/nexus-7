@@ -48,6 +48,7 @@ export interface Bridge {
   // mock uses the browser Fullscreen API); the state push is optional (only the
   // Electron preload emits it).
   toggleFullscreen(): void;
+  getWindowState?(): Promise<{ maximized: boolean; fullscreen: boolean }>;
   onFullscreenState?(cb: (isFullscreen: boolean) => void): Unsubscribe;
   onMaximizeState?(cb: (isMaximized: boolean) => void): Unsubscribe;
   // Optional chat transport: present in the Electron preload bridge (MQTT runs in

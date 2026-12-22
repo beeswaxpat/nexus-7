@@ -1,4 +1,7 @@
+import { readFileSync } from 'node:fs';
 import { defineConfig } from 'vite';
+
+const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as { version: string };
 
 // The renderer is a plain TS web app (no UI framework). It must run BOTH inside
 // Electron (loaded from dist-renderer) and in a plain browser via `npm run dev:web`
@@ -10,7 +13,10 @@ export default defineConfig({
   // Bare `global` -> globalThis at build time (harmless safety for any dep that
   // references it; chat's mqtt is now the vendored UMD build, see index.html).
   // This define is duplicated in vitest.config.mts; keep the two in sync.
-  define: { global: 'globalThis' },
+  define: {
+    global: 'globalThis',
+    __APP_VERSION__: JSON.stringify(pkg.version)
+  },
   build: {
     outDir: '../../dist-renderer',
     emptyOutDir: true,

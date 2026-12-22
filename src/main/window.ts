@@ -4,6 +4,7 @@
 // strict top-frame origin pinning to the exact ephemeral renderer server origin.
 
 import { app, BrowserWindow, shell } from 'electron';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { startRendererServer, type RendererServer } from './server';
@@ -16,12 +17,14 @@ function isDev(): boolean {
 }
 
 export function createMainWindow(): BrowserWindow {
+  const iconPath = join(__dirname, '../../assets/icon.png');
   const win = new BrowserWindow({
     frame: false,
     backgroundColor: '#05060a',
     show: false,
     minWidth: 1024,
     minHeight: 640,
+    ...(existsSync(iconPath) ? { icon: iconPath } : {}),
     webPreferences: {
       preload: join(__dirname, '../preload/preload.js'),
       contextIsolation: true,

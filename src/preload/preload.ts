@@ -54,6 +54,7 @@ export interface NexusBridge {
   // true fullscreen (covers the taskbar) + a state push so the titlebar button can
   // reflect enter/exit, including F11 and OS-driven changes.
   toggleFullscreen(): void;
+  getWindowState(): Promise<{ maximized: boolean; fullscreen: boolean }>;
   onFullscreenState(cb: (isFullscreen: boolean) => void): Unsubscribe;
   onMaximizeState(cb: (isMaximized: boolean) => void): Unsubscribe;
   // encrypted chat transport (MQTT runs in main; only ciphertext + topic cross here)
@@ -93,6 +94,7 @@ const nexus: NexusBridge = {
   toggleMaximizeWindow: () => ipcRenderer.send(IPC.WINDOW_MAXIMIZE_TOGGLE),
   closeWindow: () => ipcRenderer.send(IPC.WINDOW_CLOSE),
   toggleFullscreen: () => ipcRenderer.send(IPC.WINDOW_FULLSCREEN_TOGGLE),
+  getWindowState: () => ipcRenderer.invoke(IPC.WINDOW_GET_STATE),
   onFullscreenState: (cb) => subscribe(IPC.WINDOW_FULLSCREEN_STATE, cb),
   onMaximizeState: (cb) => subscribe(IPC.WINDOW_MAXIMIZE_STATE, cb),
 

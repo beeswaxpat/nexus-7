@@ -1,4 +1,7 @@
+import { readFileSync } from 'node:fs';
 import { defineConfig } from 'vitest/config';
+
+const pkg = JSON.parse(readFileSync(new URL('./package.json', import.meta.url), 'utf8')) as { version: string };
 
 // Unit-test config for the NEXUS-7 renderer's pure/near-pure modules. The renderer
 // is a plain TS web app, so we run tests in a DOM-like env (happy-dom) which also
@@ -9,7 +12,10 @@ import { defineConfig } from 'vitest/config';
 // (e.g. live-tv.ts does `import './live-tv.css'`) are turned into a no-op via
 // `css: false` so importing those modules doesn't try to parse real stylesheets.
 export default defineConfig({
-  define: { global: 'globalThis' },
+  define: {
+    global: 'globalThis',
+    __APP_VERSION__: JSON.stringify(pkg.version)
+  },
   test: {
     globals: true,
     environment: 'happy-dom',
