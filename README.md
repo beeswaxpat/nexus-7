@@ -16,7 +16,7 @@ NEXUS-7 is a standalone Windows desktop dashboard for people who keep a market s
 
 Grab the latest portable Windows 64-bit build from the [Releases page](https://github.com/beeswaxpat/nexus-7/releases/latest):
 
-- **[Download NEXUS-7-0.2.3.exe](https://github.com/beeswaxpat/nexus-7/releases/download/v0.2.3/NEXUS-7-0.2.3.exe)** (portable exe, ~99 MB, no installer, no admin prompt)
+- **[Download NEXUS-7-0.2.4.exe](https://github.com/beeswaxpat/nexus-7/releases/download/v0.2.4/NEXUS-7-0.2.4.exe)** (portable exe, ~99 MB, no installer, no admin prompt)
 
 Double-click to run. Settings persist in `%APPDATA%\NEXUS-7`. Because the build is unsigned, Windows SmartScreen warns once on first launch: click **More info** and then **Run anyway**.
 
@@ -64,7 +64,7 @@ Double-click to run. Settings persist in `%APPDATA%\NEXUS-7`. Because the build 
   7. Multiverse bubble foam
   8. Dimensional Branes (dual counter-rotating 4D tesseract with quantum conduits)
   9. `SINGULARITY` (relativistic Kerr black hole with warped lensed accretion arches, Doppler beaming, Einstein photon ring, polar plasma jets and 220 spiraling particles)
-- **NIGHT CITY** Animated synthwave skyline with a stepped arcology pyramid, twin crossing searchlights, audio-reactive beat pulses, rare UFO flyovers, click fireworks and `Shift+Click` lightning. Toggle ULTRA synthwave or classic noir in Settings or on hover.
+- **NIGHT CITY** Animated 3D dual-faceted cyberpunk skyline with a stepped arcology pyramid, elevated skybridges, gliding canyon traffic lanes, industrial flare stacks, layered glyph neon signs, twin crossing searchlights, audio-reactive beat pulses, rare UFO flyovers, click fireworks and `Shift+Click` lightning. Toggle ULTRA synthwave or classic noir in Settings or on hover.
 - Either scene can be swapped between the center and corner slots or hidden completely.
 
 ### Right panel tabs

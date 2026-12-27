@@ -50,6 +50,8 @@ interface LiveWindow {
   y: number;
   w: number;
   h: number;
+  warm: boolean;
+  bg: string;
   phase: number; // flicker timing offset
   period: number; // seconds between state flips
   on: boolean;
@@ -64,12 +66,31 @@ interface NeonSign {
   color: 'accent' | 'accent2' | 'amber';
   phase: number;
   buzzy: boolean; // buzzy signs cut out at random; steady signs just breathe
+  glyphs: number[]; // fractional bar widths/heights for cyberpunk sign strokes
 }
 
 interface Beacon {
   x: number;
   y: number;
   phase: number;
+  r: number;
+}
+
+interface FlareStack {
+  x: number;
+  y: number;
+  phase: number;
+  size: number;
+}
+
+interface TrafficCar {
+  x: number;
+  y: number;
+  vx: number;
+  len: number;
+  head: boolean; // true = cyan/white headlight, false = ruby taillight
+  lane: 0 | 1; // 0 = far canyon (between layers 0 & 1), 1 = mid canyon (between layers 1 & 2)
+  alpha: number;
 }
 
 interface Spinner {
@@ -159,6 +180,7 @@ interface SkylineLayer {
   liveWindows: LiveWindow[];
   signs: NeonSign[];
   beacons: Beacon[];
+  flares: FlareStack[];
   reflectors: Array<{ x: number; w: number; color: 'accent' | 'accent2' | 'amber' }>;
 }
 
@@ -193,120 +215,481 @@ function withAlpha(color: string, alpha: number): string {
 // ----------------------------------------------------------- skyline building
 
 /**
- * Pre-render one skyline silhouette band into an offscreen canvas and collect its
- * animated features (flickering windows, neon signs, rooftop beacons, reflection
- * sources). depth 0 = far hazy, 2 = near dark + detailed.
+ * Pre-render one 3D dual-faceted cyberpunk skyline band into a HiDPI offscreen
+ * canvas using native ULTRA or Classic Noir palettes (no muddy CSS filter pass).
+ * Shares the ziggurat's architectural language: shadowed west flanks, sunlit or
+ * moonlit east faces, stepped setbacks, angled roofs, structural buttress ribs,
+ * elevated skybridges, tight micro-window galleries, rooftop spires and flare stacks.
+ * depth 0 = far smog-veiled, 1 = mid canyon, 2 = near obsidian foreground.
  */
 function buildSkyline(
   w: number,
   h: number,
   dpr: number,
   depth: 0 | 1 | 2,
-  horizonY: number
+  horizonY: number,
+  ultraCity: boolean
 ): SkylineLayer {
   const canvas = document.createElement('canvas');
   canvas.width = Math.max(1, Math.round(w * dpr));
   canvas.height = Math.max(1, Math.round(h * dpr));
   const g = canvas.getContext('2d');
-  const layer: SkylineLayer = { canvas, liveWindows: [], signs: [], beacons: [], reflectors: [] };
+  const layer: SkylineLayer = { canvas, liveWindows: [], signs: [], beacons: [], flares: [], reflectors: [] };
   if (!g) return layer;
   g.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-  // silhouette fill + window palette per depth (far = hazier, near = darkest)
-  const fills = ['rgba(18, 24, 48, 0.85)', 'rgba(10, 14, 30, 0.95)', 'rgba(4, 6, 14, 1)'] as const;
-  const winAlpha = [0.16, 0.26, 0.42][depth];
-  const hMin = [0.18, 0.3, 0.42][depth];
-  const hMax = [0.4, 0.58, 0.78][depth];
-  const wMin = [10, 16, 24][depth];
-  const wMax = [26, 42, 64][depth];
-
   if (w < 4 || horizonY < 8) return layer;
-  let x = -rand(0, 12);
-  while (x < w + 8) {
-    const bw = rand(wMin, wMax);
-    // Subtle downtown vista dip around the central arcology corridor so foreground
-    // towers frame the distant ziggurat instead of walling off its lower tiers.
-    const distFromVista = Math.abs((x + bw * 0.5) / Math.max(1, w) - 0.49);
-    const vistaFactor = depth > 0 && distFromVista < 0.16 ? 0.68 + (distFromVista / 0.16) * 0.32 : 1;
-    const bh = (horizonY - 4) * rand(hMin, hMax) * vistaFactor;
-    const top = horizonY - bh;
 
-    // body (near buildings get a faint cool edge highlight on one side)
-    g.fillStyle = fills[depth];
-    g.fillRect(x, top, bw, bh);
-    if (depth === 2) {
-      g.fillStyle = 'rgba(34, 227, 255, 0.05)';
-      g.fillRect(x, top, 1.5, bh);
-    }
+  // Native 3D palettes per depth matching the stepped ziggurat pyramid lighting.
+  const pal = ultraCity
+    ? [
+        {
+          westTop: '#19072d',
+          westBot: '#120422',
+          eastTop: '#260c42',
+          eastBot: '#17062a',
+          rimEast: 'rgba(255, 150, 128, 0.16)',
+          rimWest: 'rgba(130, 62, 200, 0.14)',
+          ridge: 'rgba(220, 130, 215, 0.12)',
+          rib: 'rgba(255, 175, 120, 0.08)',
+          parapet: 'rgba(255, 168, 118, 0.24)',
+          winDark: '#1b0832',
+          winAlpha: 0.22
+        },
+        {
+          westTop: '#0e041c',
+          westBot: '#070210',
+          eastTop: '#19082c',
+          eastBot: '#0c0418',
+          rimEast: 'rgba(255, 168, 120, 0.30)',
+          rimWest: 'rgba(142, 74, 214, 0.18)',
+          ridge: 'rgba(240, 148, 215, 0.16)',
+          rib: 'rgba(255, 180, 120, 0.13)',
+          parapet: 'rgba(255, 184, 118, 0.38)',
+          winDark: '#110520',
+          winAlpha: 0.36
+        },
+        {
+          westTop: '#06020e',
+          westBot: '#020107',
+          eastTop: '#10061e',
+          eastBot: '#05020c',
+          rimEast: 'rgba(255, 182, 122, 0.46)',
+          rimWest: 'rgba(145, 82, 224, 0.24)',
+          ridge: 'rgba(255, 158, 218, 0.22)',
+          rib: 'rgba(255, 188, 124, 0.18)',
+          parapet: 'rgba(255, 196, 124, 0.54)',
+          winDark: '#080312',
+          winAlpha: 0.54
+        }
+      ][depth]
+    : [
+        {
+          westTop: '#091024',
+          westBot: '#060b18',
+          eastTop: '#111d3a',
+          eastBot: '#0a1226',
+          rimEast: 'rgba(155, 212, 255, 0.14)',
+          rimWest: 'rgba(55, 110, 175, 0.12)',
+          ridge: 'rgba(130, 196, 255, 0.12)',
+          rib: 'rgba(170, 216, 255, 0.08)',
+          parapet: 'rgba(185, 224, 255, 0.22)',
+          winDark: '#0c1428',
+          winAlpha: 0.2
+        },
+        {
+          westTop: '#050916',
+          westBot: '#03050d',
+          eastTop: '#0c162c',
+          eastBot: '#060c1a',
+          rimEast: 'rgba(170, 220, 255, 0.26)',
+          rimWest: 'rgba(62, 130, 195, 0.16)',
+          ridge: 'rgba(145, 208, 255, 0.16)',
+          rib: 'rgba(195, 222, 255, 0.12)',
+          parapet: 'rgba(255, 198, 125, 0.34)',
+          winDark: '#070e1d',
+          winAlpha: 0.34
+        },
+        {
+          westTop: '#02050c',
+          westBot: '#010207',
+          eastTop: '#081022',
+          eastBot: '#03060f',
+          rimEast: 'rgba(185, 228, 255, 0.40)',
+          rimWest: 'rgba(65, 152, 222, 0.22)',
+          ridge: 'rgba(150, 218, 255, 0.22)',
+          rib: 'rgba(205, 228, 255, 0.16)',
+          parapet: 'rgba(255, 202, 128, 0.46)',
+          winDark: '#040814',
+          winAlpha: 0.52
+        }
+      ][depth];
 
-    // rooftop furniture: stepped crowns, antennas (mid/near), beacons (near)
-    if (depth > 0 && Math.random() < 0.4) {
-      const cw = bw * rand(0.25, 0.5);
-      g.fillStyle = fills[depth];
-      g.fillRect(x + (bw - cw) / 2, top - rand(3, 9), cw, 10);
-    }
-    if (depth > 0 && Math.random() < 0.35) {
-      const ax = x + bw * rand(0.25, 0.75);
-      const ah = rand(8, depth === 2 ? 26 : 16);
-      g.strokeStyle = fills[depth];
-      g.lineWidth = depth === 2 ? 2 : 1;
-      g.beginPath();
-      g.moveTo(ax, top);
-      g.lineTo(ax, top - ah);
-      g.stroke();
-      if (depth === 2 && Math.random() < 0.6) {
-        layer.beacons.push({ x: ax, y: top - ah - 1, phase: rand(0, TAU) });
+  const hMin = [0.22, 0.32, 0.38][depth];
+  const hMax = [0.46, 0.62, 0.76][depth];
+  const wMin = [14, 22, 30][depth];
+  const wMax = [30, 46, 68][depth];
+
+  // Deterministic PRNG per depth so resizing keeps a cohesive architectural skyline.
+  let seed = (depth + 1) * 4127 + (ultraCity ? 313 : 97);
+  const rng = (): number => {
+    seed = (seed * 16807) % 2147483647;
+    return (seed - 1) / 2147483646;
+  };
+  const rRange = (a: number, b: number): number => a + rng() * (b - a);
+
+  /** Paint one dual-faceted 3D architectural shaft + ribs + micro-window galleries. */
+  const drawTowerTier = (
+    tx: number,
+    ty: number,
+    tw: number,
+    th: number,
+    splitRatio: number,
+    slant: number, // >0 slopes down left-to-right, <0 slopes up left-to-right
+    hasRibs: boolean,
+    hasElevator: boolean,
+    isCrown: boolean
+  ): void => {
+    if (tw < 4 || th < 4) return;
+    const ridgeX = tx + tw * splitRatio;
+    const topL = ty + (slant < 0 ? -slant : 0);
+    const topR = ty + (slant > 0 ? slant : 0);
+    const topM = topL + (topR - topL) * splitRatio;
+    const botY = ty + th;
+
+    // 1) West shadowed flank
+    const wGrad = g.createLinearGradient(tx, topL, ridgeX, botY);
+    wGrad.addColorStop(0, pal.westTop);
+    wGrad.addColorStop(1, pal.westBot);
+    g.fillStyle = wGrad;
+    g.beginPath();
+    g.moveTo(tx, topL);
+    g.lineTo(ridgeX, topM);
+    g.lineTo(ridgeX, botY);
+    g.lineTo(tx, botY);
+    g.closePath();
+    g.fill();
+
+    // 2) East sunlit/moonlit grand face
+    const eGrad = g.createLinearGradient(ridgeX, topM, tx + tw, botY);
+    eGrad.addColorStop(0, pal.eastTop);
+    eGrad.addColorStop(1, pal.eastBot);
+    g.fillStyle = eGrad;
+    g.beginPath();
+    g.moveTo(ridgeX, topM);
+    g.lineTo(tx + tw, topR);
+    g.lineTo(tx + tw, botY);
+    g.lineTo(ridgeX, botY);
+    g.closePath();
+    g.fill();
+
+    // 3) Architectural vertical buttress ribs (matching the ziggurat's recessed grooves)
+    const eastW = tx + tw - ridgeX;
+    if (hasRibs && eastW >= 12) {
+      const ribCount = Math.max(2, Math.min(5, Math.floor(eastW / 8)));
+      for (let i = 1; i < ribCount; i++) {
+        const rx = ridgeX + (eastW * i) / ribCount;
+        const rTop = topM + ((topR - topM) * i) / ribCount;
+        g.strokeStyle = 'rgba(0, 0, 0, 0.55)';
+        g.lineWidth = depth === 2 ? 1.8 : 1.2;
+        g.beginPath();
+        g.moveTo(rx, rTop + 1);
+        g.lineTo(rx, botY);
+        g.stroke();
+        g.strokeStyle = pal.rib;
+        g.lineWidth = 0.7;
+        g.beginPath();
+        g.moveTo(rx + 1, rTop + 1);
+        g.lineTo(rx + 1, botY);
+        g.stroke();
       }
     }
 
-    // window grid: most are static (pre-rendered), a few become "live" flickerers
-    const cw = depth === 2 ? 3 : 2;
-    const ch = depth === 2 ? 4 : 3;
-    const gapX = depth === 2 ? 6 : 5;
-    const gapY = depth === 2 ? 8 : 6;
-    for (let wy = top + 6; wy < horizonY - 8; wy += gapY) {
-      for (let wx = x + 3; wx < x + bw - cw - 2; wx += gapX) {
-        const lit = Math.random() < (depth === 2 ? 0.3 : 0.22);
-        if (!lit) continue;
-        const warm = Math.random() < 0.35;
-        const a = winAlpha * rand(0.55, 1);
-        g.fillStyle = warm ? `rgba(255, 196, 110, ${a})` : `rgba(150, 220, 255, ${a})`;
-        g.fillRect(wx, wy, cw, ch);
-        if (depth === 2 && Math.random() < 0.05 && layer.liveWindows.length < 26) {
+    // 4) Recessed glowing vertical glass elevator shaft on select mid/near towers
+    let elevX = -1;
+    let elevW = 0;
+    if (hasElevator && depth >= 1 && eastW >= 14 && th > 28) {
+      elevW = depth === 2 ? 2.6 : 1.8;
+      elevX = ridgeX + eastW * rRange(0.28, 0.68);
+      const eTop = topM + ((topR - topM) * (elevX - ridgeX)) / Math.max(1, eastW) + 5;
+      const shaftGrad = g.createLinearGradient(elevX, eTop, elevX, botY);
+      const warmShaft = rng() < 0.55;
+      if (warmShaft) {
+        shaftGrad.addColorStop(0, `rgba(255, 198, 112, ${(depth === 2 ? 0.36 : 0.22).toFixed(2)})`);
+        shaftGrad.addColorStop(1, 'rgba(255, 165, 80, 0.04)');
+      } else {
+        shaftGrad.addColorStop(0, `rgba(110, 232, 255, ${(depth === 2 ? 0.34 : 0.2).toFixed(2)})`);
+        shaftGrad.addColorStop(1, 'rgba(70, 195, 255, 0.04)');
+      }
+      g.fillStyle = shaftGrad;
+      g.fillRect(elevX, eTop, elevW, Math.max(0, botY - eTop - 2));
+    }
+
+    // 5) Architectural micro-window galleries & recessed floor-plate grooves
+    const winStart = Math.max(topL, topR) + 4;
+    const rowStep = depth === 2 ? 4.4 : depth === 1 ? 4.0 : 3.8;
+    const winW = depth === 2 ? 2.2 : 1.8;
+    const winH = depth === 2 ? 1.7 : 1.4;
+    const colStep = depth === 2 ? 4.2 : 3.6;
+
+    // Pick a warm/cool personality per tower so the city reads as distinct districts
+    const towerWarmBias = rng() < 0.55 ? 0.72 : 0.35;
+    let rowIdx = 0;
+    for (let wy = winStart; wy < botY - 4; wy += rowStep, rowIdx++) {
+      // Subtle floor-plate shadow groove every 2nd floor
+      if (depth >= 1 && rowIdx % 2 === 0) {
+        g.fillStyle = 'rgba(0, 0, 0, 0.36)';
+        g.fillRect(tx + 1, wy - 1, tw - 2, 0.9);
+      }
+
+      // Mechanical / dark equipment floors break up monotonous grids
+      const isMechanicalFloor = rowIdx > 1 && rowIdx % 7 === 0;
+      if (isMechanicalFloor) continue;
+
+      const isPenthouse = rowIdx === 0 && (isCrown || rng() < 0.45);
+      const isLitBand = isPenthouse || rng() < (depth === 2 ? 0.35 : 0.25);
+
+      // West shadowed flank: sparser, cooler micro-windows
+      if (ridgeX - tx >= 7) {
+        const wDens = isPenthouse ? 0.48 : isLitBand ? 0.3 : 0.14;
+        for (let wx = tx + 2.5; wx < ridgeX - winW - 1.5; wx += colStep) {
+          if (rng() > wDens) continue;
+          const warm = rng() < towerWarmBias * 0.65;
+          const a = pal.winAlpha * 0.55 * rRange(0.45, 0.95);
+          g.fillStyle = warm
+            ? `rgba(255, 184, 96, ${a.toFixed(2)})`
+            : `rgba(118, 214, 255, ${a.toFixed(2)})`;
+          g.fillRect(wx, wy, winW * 0.9, winH);
+        }
+      }
+
+      // East grand face: crisp micro-window galleries & golden penthouse ribbons
+      const eDens = isPenthouse ? 0.78 : isLitBand ? 0.52 : depth === 2 ? 0.26 : 0.2;
+      for (let wx = ridgeX + 2.5; wx < tx + tw - winW - 2; wx += colStep) {
+        if (elevX >= 0 && wx >= elevX - 1.5 && wx <= elevX + elevW + 1.5) continue;
+        if (rng() > eDens) continue;
+        const warm = isPenthouse ? rng() < 0.85 : rng() < towerWarmBias;
+        const a = pal.winAlpha * (isPenthouse ? 1.2 : 1) * rRange(0.45, 1);
+        const clampedA = Math.min(0.92, a);
+        g.fillStyle = warm
+          ? `rgba(255, 196, 108, ${clampedA.toFixed(2)})`
+          : `rgba(124, 232, 255, ${clampedA.toFixed(2)})`;
+        g.fillRect(wx, wy, isPenthouse ? winW + 0.6 : winW, winH);
+
+        if (depth === 2 && !isPenthouse && rng() < 0.035 && layer.liveWindows.length < 28) {
           layer.liveWindows.push({
-            x: wx, y: wy, w: cw, h: ch,
-            phase: rand(0, 10), period: rand(1.5, 7), on: Math.random() < 0.5
+            x: wx,
+            y: wy,
+            w: winW,
+            h: winH,
+            warm,
+            bg: pal.winDark,
+            phase: rRange(0, 10),
+            period: rRange(1.8, 7.5),
+            on: rng() < 0.5
           });
         }
       }
     }
 
-    // neon signage on a few near buildings (animated per-frame, so only recorded)
-    if (depth === 2 && bw > 30 && bh > h * 0.3 && Math.random() < 0.45 && layer.signs.length < 5) {
-      const vertical = Math.random() < 0.6;
+    // 6) Crisp 3D rim highlights matching the ziggurat (west shadow rim, corner ridge, east sunlit bevel)
+    g.strokeStyle = pal.rimWest;
+    g.lineWidth = 0.85;
+    g.beginPath();
+    g.moveTo(tx + 0.5, topL);
+    g.lineTo(tx + 0.5, botY);
+    g.stroke();
+
+    g.strokeStyle = pal.ridge;
+    g.lineWidth = 0.9;
+    g.beginPath();
+    g.moveTo(ridgeX, topM);
+    g.lineTo(ridgeX, botY);
+    g.stroke();
+
+    g.strokeStyle = pal.rimEast;
+    g.lineWidth = depth === 2 ? 1.15 : 0.95;
+    g.beginPath();
+    g.moveTo(tx + tw - 0.5, topR);
+    g.lineTo(tx + tw - 0.5, botY);
+    g.stroke();
+
+    // Lit horizontal / angled cornice parapet along the roofline
+    g.strokeStyle = pal.parapet;
+    g.lineWidth = depth === 2 ? 1.2 : 0.95;
+    g.beginPath();
+    g.moveTo(ridgeX, topM + 0.5);
+    g.lineTo(tx + tw, topR + 0.5);
+    g.stroke();
+    g.strokeStyle = pal.rimWest;
+    g.lineWidth = 0.9;
+    g.beginPath();
+    g.moveTo(tx, topL + 0.5);
+    g.lineTo(ridgeX, topM + 0.5);
+    g.stroke();
+  };
+
+  interface PrevTower {
+    right: number;
+    top: number;
+    bh: number;
+  }
+  let prev: PrevTower | null = null;
+  let x = -rRange(0, 10);
+
+  while (x < w + 8) {
+    const bw = rRange(wMin, wMax);
+    const centerFrac = (x + bw * 0.5) / Math.max(1, w);
+    // Downtown vista corridor framing the central stepped ziggurat pyramid
+    const distFromVista = Math.abs(centerFrac - 0.49);
+    const vistaFactor = depth > 0 && distFromVista < 0.165 ? 0.66 + (distFromVista / 0.165) * 0.34 : 1;
+    const bh = (horizonY - 4) * rRange(hMin, hMax) * vistaFactor;
+    const top = horizonY - bh;
+
+    // 4 architectural tower archetypes
+    const archetype = Math.floor(rng() * 4);
+    const splitRatio = rRange(0.24, 0.36);
+
+    // Draw elevated skybridge connecting previous tower to this one across narrow canyons
+    if (depth >= 1 && prev && x - prev.right >= 3 && x - prev.right <= 18 && rng() < 0.38) {
+      const sharedTop = Math.max(prev.top, top) + 12;
+      const sharedBot = horizonY - 18;
+      if (sharedBot - sharedTop > 16) {
+        const by = rRange(sharedTop, sharedTop + (sharedBot - sharedTop) * 0.65);
+        const bridgeH = depth === 2 ? 4.2 : 3;
+        const bx0 = prev.right - 1;
+        const bx1 = x + 1;
+        g.fillStyle = pal.westBot;
+        g.fillRect(bx0, by, bx1 - bx0, bridgeH);
+        // Illuminated walkway dots + neon underside rail
+        g.fillStyle = pal.parapet;
+        for (let wx = bx0 + 2; wx < bx1 - 2; wx += 3.5) {
+          g.fillRect(wx, by + 1, 1.5, 1.3);
+        }
+        g.fillStyle = pal.rimWest;
+        g.fillRect(bx0, by + bridgeH, bx1 - bx0, 0.8);
+      }
+    }
+
+    let crownTop = top;
+    let crownX = x;
+    let crownW = bw;
+
+    if (archetype === 0 && bw >= 24 && bh > 36) {
+      // Archetype 0: Stepped art-deco setback megatower (base + upper setback tier)
+      const baseH = bh * rRange(0.58, 0.72);
+      const baseTop = horizonY - baseH;
+      drawTowerTier(x, baseTop, bw, baseH, splitRatio, 0, true, false, false);
+      const insetL = bw * rRange(0.1, 0.18);
+      const insetR = bw * rRange(0.1, 0.18);
+      crownX = x + insetL;
+      crownW = Math.max(10, bw - insetL - insetR);
+      crownTop = top;
+      drawTowerTier(crownX, crownTop, crownW, baseTop - crownTop + 1, splitRatio, 0, depth === 2, rng() < 0.5, true);
+    } else if (archetype === 1 && bw >= 18) {
+      // Archetype 1: Beveled angled-roof megatower catching sun/moon along slanted crown
+      const slant = (rng() < 0.55 ? 1 : -1) * Math.min(14, bw * rRange(0.16, 0.28));
+      drawTowerTier(x, top, bw, bh, splitRatio, slant, rng() < 0.5, rng() < 0.4, true);
+      crownTop = top + Math.abs(slant) * 0.5;
+    } else if (archetype === 2) {
+      // Archetype 2: Brutalist ribbed buttress monolith
+      drawTowerTier(x, top, bw, bh, splitRatio, 0, true, rng() < 0.35, true);
+    } else {
+      // Archetype 3: Corporate tower with recessed glowing elevator shaft & mechanical crown
+      drawTowerTier(x, top, bw, bh, splitRatio, 0, rng() < 0.4, true, false);
+      const capW = bw * rRange(0.36, 0.56);
+      const capH = rRange(4, depth === 2 ? 11 : 7);
+      const capX = x + (bw - capW) * rRange(0.35, 0.65);
+      drawTowerTier(capX, top - capH, capW, capH + 1, 0.3, 0, false, false, true);
+      crownTop = top - capH;
+      crownX = capX;
+      crownW = capW;
+    }
+
+    // Rooftop details: spires, antennas, helipad corner lights, aviation beacons
+    if (depth > 0 && rng() < 0.45) {
+      const twin = depth === 2 && crownW > 18 && rng() < 0.42;
+      const spires = twin ? [crownX + crownW * 0.3, crownX + crownW * 0.72] : [crownX + crownW * rRange(0.3, 0.75)];
+      for (const ax of spires) {
+        const ah = rRange(8, depth === 2 ? 26 : 15);
+        g.strokeStyle = pal.eastTop;
+        g.lineWidth = depth === 2 ? 1.5 : 1;
+        g.beginPath();
+        g.moveTo(ax, crownTop);
+        g.lineTo(ax, crownTop - ah);
+        g.stroke();
+        // Faint metallic highlight on spire mast
+        g.strokeStyle = pal.rimEast;
+        g.lineWidth = 0.6;
+        g.beginPath();
+        g.moveTo(ax + 0.6, crownTop);
+        g.lineTo(ax + 0.6, crownTop - ah);
+        g.stroke();
+        if (rng() < (depth === 2 ? 0.68 : 0.45)) {
+          layer.beacons.push({ x: ax, y: crownTop - ah - 0.8, phase: rRange(0, TAU), r: depth === 2 ? 1.35 : 1.0 });
+        }
+      }
+    } else if (depth === 2 && crownW > 20 && rng() < 0.35) {
+      // Rooftop helipad perimeter beacons
+      g.fillStyle = pal.parapet;
+      g.fillRect(crownX + 3, crownTop - 1.5, 2, 1.5);
+      g.fillRect(crownX + crownW - 5, crownTop - 1.5, 2, 1.5);
+    }
+
+    // Distant industrial gas flare stacks on far/mid towers (kept clear of the central ziggurat)
+    if (depth <= 1 && distFromVista > 0.22 && layer.flares.length < (depth === 0 ? 2 : 1) && rng() < 0.14) {
+      const fx = crownX + crownW * 0.5;
+      const fh = rRange(7, 13);
+      g.strokeStyle = pal.westBot;
+      g.lineWidth = 1.6;
+      g.beginPath();
+      g.moveTo(fx, crownTop);
+      g.lineTo(fx, crownTop - fh);
+      g.stroke();
+      layer.flares.push({ x: fx, y: crownTop - fh, phase: rRange(0, TAU), size: depth === 0 ? 0.8 : 1.0 });
+    }
+
+    // Layered cyberpunk neon signage on near foreground buildings
+    if (depth === 2 && bw > 30 && bh > h * 0.3 && rng() < 0.45 && layer.signs.length < 6) {
+      const vertical = rng() < 0.68;
       const colors = ['accent', 'accent2', 'amber'] as const;
-      const color = colors[Math.floor(Math.random() * colors.length)];
-      const sw = vertical ? rand(4, 6) : rand(14, Math.min(30, bw - 10));
-      const sh = vertical ? rand(22, Math.min(54, bh * 0.4)) : rand(5, 8);
+      const color = colors[Math.floor(rng() * colors.length)];
+      const sw = vertical ? rRange(4.5, 6.5) : rRange(16, Math.min(30, bw - 10));
+      const sh = vertical ? rRange(24, Math.min(54, bh * 0.42)) : rRange(5.5, 8);
+      const count = vertical ? Math.max(4, Math.floor(sh / 5.5)) : Math.max(4, Math.floor(sw / 5));
+      const glyphs: number[] = [];
+      for (let gi = 0; gi < count; gi++) glyphs.push(rRange(0.45, 0.96));
+      // Place sign cleanly on the east face so it feels mounted to the 3D architecture
+      const eastStart = x + bw * splitRatio + 2;
+      const signX =
+        x + bw - eastStart > sw + 4
+          ? rRange(eastStart, x + bw - sw - 2.5)
+          : x + rRange(3, Math.max(4, bw - sw - 3));
       layer.signs.push({
-        x: x + rand(4, Math.max(5, bw - sw - 4)),
-        y: top + rand(8, Math.max(9, bh * 0.45 - sh)),
-        w: sw, h: sh, vertical, color,
-        phase: rand(0, TAU), buzzy: Math.random() < 0.5
+        x: signX,
+        y: top + rRange(10, Math.max(12, bh * 0.44 - sh)),
+        w: sw,
+        h: sh,
+        vertical,
+        color,
+        phase: rRange(0, TAU),
+        buzzy: rng() < 0.45,
+        glyphs
       });
     }
 
-    // big bright facades reflect on the wet street below
-    if (depth === 2 && Math.random() < 0.5) {
+    // Bright facades reflect onto the wet asphalt / neon horizon below
+    if (depth === 2 && rng() < 0.55) {
       const colors = ['accent', 'accent2', 'amber'] as const;
       layer.reflectors.push({
-        x: x + bw / 2,
-        w: bw * rand(0.4, 0.8),
-        color: colors[Math.floor(Math.random() * colors.length)]
+        x: x + bw * 0.6,
+        w: bw * rRange(0.45, 0.85),
+        color: colors[Math.floor(rng() * colors.length)]
       });
     }
 
-    x += bw + rand(2, depth === 2 ? 10 : 6);
+    prev = { right: x + bw, top: Math.min(top, crownTop), bh };
+    x += bw + rRange(2, depth === 2 ? 9 : 5);
   }
 
   return layer;
@@ -349,6 +732,7 @@ function mountScene(canvas: HTMLCanvasElement, ctx?: AppContext): () => void {
   let drops: Drop[] = [];
   let stars: Star[] = [];
   let spinners: Spinner[] = [];
+  let traffic: TrafficCar[] = [];
   let ships: Ship[] = []; // alien flyover, capped 3, reused across crossings
   let ripples: Ripple[] = [];
   let rockets: Rocket[] = [];
@@ -440,12 +824,35 @@ function mountScene(canvas: HTMLCanvasElement, ctx?: AppContext): () => void {
     horizonY = Math.round(h * 0.86); // street strip below
 
     layers = [
-      buildSkyline(w, horizonY, dpr, 0, horizonY),
-      buildSkyline(w, horizonY, dpr, 1, horizonY),
-      buildSkyline(w, horizonY, dpr, 2, horizonY)
+      buildSkyline(w, horizonY, dpr, 0, horizonY, ultraCity),
+      buildSkyline(w, horizonY, dpr, 1, horizonY, ultraCity),
+      buildSkyline(w, horizonY, dpr, 2, horizonY, ultraCity)
     ];
     arcologyLayer = buildArcology(w, horizonY, dpr);
     searchBase = w * rand(0.2, 0.8);
+
+    // Elevated spinner traffic streams gliding through the mid and far tower canyons
+    traffic = [];
+    const laneDefs: Array<{ lane: 0 | 1; yFrac: number; dir: 1 | -1; speed: number; count: number; alpha: number }> = [
+      { lane: 0, yFrac: 0.66, dir: 1, speed: 12, count: Math.max(5, Math.round(w / 95)), alpha: 0.42 },
+      { lane: 0, yFrac: 0.72, dir: -1, speed: 15, count: Math.max(5, Math.round(w / 90)), alpha: 0.48 },
+      { lane: 1, yFrac: 0.56, dir: 1, speed: 22, count: Math.max(6, Math.round(w / 85)), alpha: 0.68 },
+      { lane: 1, yFrac: 0.63, dir: -1, speed: 26, count: Math.max(6, Math.round(w / 82)), alpha: 0.74 },
+      { lane: 1, yFrac: 0.77, dir: 1, speed: 30, count: Math.max(5, Math.round(w / 95)), alpha: 0.64 }
+    ];
+    for (const ld of laneDefs) {
+      for (let i = 0; i < ld.count; i++) {
+        traffic.push({
+          x: Math.random() * (w + 40) - 20,
+          y: horizonY * ld.yFrac + rand(-2.2, 2.2),
+          vx: ld.dir * ld.speed * rand(0.82, 1.2),
+          len: ld.lane === 0 ? rand(6, 11) : rand(9, 16),
+          head: ld.dir > 0,
+          lane: ld.lane,
+          alpha: ld.alpha * rand(0.65, 1)
+        });
+      }
+    }
 
     // rain: density scales with area, split across three depth layers
     const base = Math.round((w * h) / 4200);
@@ -1519,60 +1926,155 @@ function mountScene(canvas: HTMLCanvasElement, ctx?: AppContext): () => void {
   }
 
   function drawLayerExtras(layer: SkylineLayer): void {
-    // flickering windows
+    // flickering micro-windows (matched to each tower's exact obsidian facade)
     for (const lw of layer.liveWindows) {
       const cycle = Math.sin((t + lw.phase) * (TAU / lw.period));
       lw.on = cycle > -0.2;
       if (!lw.on) {
-        g!.fillStyle = 'rgba(4, 6, 14, 1)'; // paint it out (window goes dark)
-        g!.fillRect(lw.x - 0.5, lw.y - 0.5, lw.w + 1, lw.h + 1);
+        g!.fillStyle = lw.bg;
+        g!.fillRect(lw.x - 0.4, lw.y - 0.4, lw.w + 0.8, lw.h + 0.8);
       } else {
-        const a = 0.3 + 0.18 * cycle;
-        g!.fillStyle = `rgba(150, 220, 255, ${a})`;
+        const a = 0.36 + 0.24 * cycle;
+        g!.fillStyle = lw.warm ? `rgba(255, 206, 118, ${a.toFixed(2)})` : `rgba(136, 236, 255, ${a.toFixed(2)})`;
         g!.fillRect(lw.x, lw.y, lw.w, lw.h);
       }
     }
-    // neon signs: breathe + pulse to Jukebox bass, and the buzzy ones cut out hard
-    const bass = reactiveBass();
+
+    // distant industrial rooftop gas flare stacks (warm flickering flame + amber haze)
+    const bass = reducedMotion ? 0 : reactiveBass();
+    if (layer.flares.length > 0) {
+      g!.save();
+      g!.globalCompositeOperation = 'lighter';
+      for (const fl of layer.flares) {
+        const flick = 0.72 + 0.28 * Math.sin(t * 11 + fl.phase) * Math.cos(t * 4.3 + fl.phase * 1.7);
+        const r = (14 + bass * 8) * fl.size * flick;
+        const glow = g!.createRadialGradient(fl.x, fl.y - 2, 0, fl.x, fl.y - 2, r);
+        glow.addColorStop(0, `rgba(255, 196, 95, ${(0.55 * flick).toFixed(2)})`);
+        glow.addColorStop(0.35, `rgba(255, 102, 42, ${(0.24 * flick).toFixed(2)})`);
+        glow.addColorStop(1, 'rgba(255, 80, 30, 0)');
+        g!.fillStyle = glow;
+        g!.fillRect(fl.x - r, fl.y - r - 2, r * 2, r * 2);
+
+        // flickering flame plume tongue drifting slightly right with the wind
+        const flameH = (4.5 + 2.5 * flick) * fl.size;
+        g!.fillStyle = `rgba(255, 224, 145, ${(0.88 * flick).toFixed(2)})`;
+        g!.beginPath();
+        g!.moveTo(fl.x - 1.3 * fl.size, fl.y);
+        g!.lineTo(fl.x + 1.8 * fl.size * flick, fl.y - flameH);
+        g!.lineTo(fl.x + 1.3 * fl.size, fl.y);
+        g!.closePath();
+        g!.fill();
+      }
+      g!.restore();
+    }
+
+    // layered cyberpunk neon signage: wall spill halo + dark frame + stacked glyph bars
     for (const sign of layer.signs) {
-      const breathe = 0.62 + 0.25 * Math.sin(t * 1.7 + sign.phase) + bass * 0.32;
+      const breathe = 0.65 + 0.22 * Math.sin(t * 1.7 + sign.phase) + bass * 0.3;
       let a = breathe;
       if (sign.buzzy) {
         const buzz = Math.sin(t * 13 + sign.phase) * Math.sin(t * 0.47 + sign.phase * 2);
-        if (buzz > 0.93) a *= 0.15; // hard dropout
+        if (buzz > 0.93) a *= 0.16; // hard dropout
       }
       const c = signColor(sign.color);
+      const clampedA = Math.min(1, a);
+
       g!.save();
-      g!.shadowColor = withAlpha(c, Math.min(1, a));
-      g!.shadowBlur = 9 + bass * 8;
-      g!.fillStyle = withAlpha(c, Math.min(1, a));
-      g!.fillRect(sign.x, sign.y, sign.w, sign.h);
-      // Reset shadowBlur before dark segment cutouts so cutouts stay razor-sharp.
-      g!.shadowBlur = 0;
-      g!.fillStyle = 'rgba(4, 6, 14, 0.9)';
+      // Soft radial neon light spill washing across the adjacent dark tower wall
+      g!.globalCompositeOperation = 'lighter';
+      const spillR = Math.max(sign.w, sign.h) * 0.85 + 8 + bass * 6;
+      const sx = sign.x + sign.w * 0.5;
+      const sy = sign.y + sign.h * 0.5;
+      const spill = g!.createRadialGradient(sx, sy, 1, sx, sy, spillR);
+      spill.addColorStop(0, withAlpha(c, clampedA * 0.22));
+      spill.addColorStop(1, withAlpha(c, 0));
+      g!.fillStyle = spill;
+      g!.fillRect(sx - spillR, sy - spillR, spillR * 2, spillR * 2);
+
+      // Dark signboard housing with thin glowing neon trim
+      g!.globalCompositeOperation = 'source-over';
+      g!.fillStyle = 'rgba(4, 3, 10, 0.88)';
+      g!.fillRect(sign.x - 0.8, sign.y - 0.8, sign.w + 1.6, sign.h + 1.6);
+      g!.strokeStyle = withAlpha(c, clampedA * 0.68);
+      g!.lineWidth = 0.8;
+      g!.strokeRect(sign.x - 0.5, sign.y - 0.5, sign.w + 1, sign.h + 1);
+
+      // Crisp inner stacked neon glyph strokes
+      g!.globalCompositeOperation = 'lighter';
+      g!.shadowColor = withAlpha(c, clampedA);
+      g!.shadowBlur = 6 + bass * 6;
+      g!.fillStyle = withAlpha(c, clampedA);
+      const n = Math.max(1, sign.glyphs.length);
       if (sign.vertical) {
-        for (let yy = sign.y + 4; yy < sign.y + sign.h - 2; yy += 7) {
-          g!.fillRect(sign.x, yy, sign.w, 1.6);
+        const cellH = (sign.h - 2) / n;
+        for (let i = 0; i < n; i++) {
+          const gw = Math.max(1.8, (sign.w - 1.6) * sign.glyphs[i]);
+          const gx = sign.x + (sign.w - gw) * 0.5;
+          const gy = sign.y + 1 + i * cellH;
+          g!.fillRect(gx, gy, gw, Math.max(1.3, cellH - 1.8));
         }
       } else {
-        for (let xx = sign.x + 4; xx < sign.x + sign.w - 2; xx += 6) {
-          g!.fillRect(xx, sign.y, 1.6, sign.h);
+        const cellW = (sign.w - 2) / n;
+        for (let i = 0; i < n; i++) {
+          const gh = Math.max(1.8, (sign.h - 1.6) * sign.glyphs[i]);
+          const gy = sign.y + (sign.h - gh) * 0.5;
+          const gx = sign.x + 1 + i * cellW;
+          g!.fillRect(gx, gy, Math.max(1.3, cellW - 1.6), gh);
         }
       }
       g!.restore();
     }
-    // rooftop aviation beacons (slow red pulse)
+
+    // rooftop aviation beacons (slow crimson pulse, scaled by depth)
     for (const b of layer.beacons) {
-      const a = 0.25 + 0.65 * (0.5 + 0.5 * Math.sin(t * 1.4 + b.phase));
+      const a = 0.25 + 0.68 * (0.5 + 0.5 * Math.sin(t * 1.4 + b.phase));
       g!.save();
-      g!.shadowColor = `rgba(255, 70, 70, ${a})`;
-      g!.shadowBlur = 6;
-      g!.fillStyle = `rgba(255, 70, 70, ${a})`;
+      g!.shadowColor = `rgba(255, 65, 90, ${a.toFixed(2)})`;
+      g!.shadowBlur = b.r * 4.5;
+      g!.fillStyle = `rgba(255, 80, 102, ${a.toFixed(2)})`;
       g!.beginPath();
-      g!.arc(b.x, b.y, 1.4, 0, TAU);
+      g!.arc(b.x, b.y, b.r, 0, TAU);
       g!.fill();
       g!.restore();
     }
+  }
+
+  /** Elevated aerial spinner traffic streams gliding through the tower canyons. */
+  function drawTraffic(lane: 0 | 1, dt: number): void {
+    if (traffic.length === 0) return;
+    g!.save();
+    g!.globalCompositeOperation = 'lighter';
+    for (const car of traffic) {
+      if (car.lane !== lane) continue;
+      if (!reducedMotion) {
+        car.x += car.vx * dt;
+        if (car.vx > 0 && car.x > w + 24) car.x = -24;
+        else if (car.vx < 0 && car.x < -24) car.x = w + 24;
+      }
+      const dir = car.vx >= 0 ? 1 : -1;
+      const tailX = car.x - dir * car.len;
+      const trail = g!.createLinearGradient(tailX, car.y, car.x, car.y);
+      if (car.head) {
+        trail.addColorStop(0, 'rgba(140, 232, 255, 0)');
+        trail.addColorStop(1, `rgba(175, 240, 255, ${(car.alpha * 0.55).toFixed(2)})`);
+      } else {
+        trail.addColorStop(0, 'rgba(255, 62, 102, 0)');
+        trail.addColorStop(1, `rgba(255, 76, 114, ${(car.alpha * 0.65).toFixed(2)})`);
+      }
+      g!.strokeStyle = trail;
+      g!.lineWidth = lane === 0 ? 0.85 : 1.1;
+      g!.beginPath();
+      g!.moveTo(tailX, car.y);
+      g!.lineTo(car.x, car.y);
+      g!.stroke();
+
+      g!.fillStyle = car.head
+        ? `rgba(225, 248, 255, ${car.alpha.toFixed(2)})`
+        : `rgba(255, 96, 128, ${car.alpha.toFixed(2)})`;
+      const dot = lane === 0 ? 1.1 : 1.5;
+      g!.fillRect(car.x - dot * 0.5, car.y - dot * 0.5, dot, dot);
+    }
+    g!.restore();
   }
 
   /** ULTRA street: the scrolling neon perspective grid. */
@@ -1587,6 +2089,27 @@ function mountScene(canvas: HTMLCanvasElement, ctx?: AppContext): () => void {
     const bass = reactiveBass();
     g!.save();
     g!.globalCompositeOperation = 'lighter';
+
+    // Grounded neon reflection pools where foreground megatowers & signs meet the grid
+    const near = layers[2];
+    if (near) {
+      for (const s of near.signs) {
+        const cx = s.x + s.w * 0.5;
+        const rw = Math.max(18, s.w * 3.2);
+        const grad = g!.createRadialGradient(cx, horizonY, 0, cx, horizonY, rw);
+        grad.addColorStop(0, withAlpha(signColor(s.color), 0.16 + bass * 0.08));
+        grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+        g!.fillStyle = grad;
+        g!.fillRect(cx - rw, horizonY, rw * 2, Math.min(streetH, rw * 0.7));
+      }
+    }
+    // Subtle warm golden-magenta reflection under the central ziggurat boulevard
+    const zigGlow = g!.createRadialGradient(w * 0.49, horizonY, 0, w * 0.49, horizonY, w * 0.22);
+    zigGlow.addColorStop(0, `rgba(255, 165, 110, ${(0.12 + bass * 0.08).toFixed(3)})`);
+    zigGlow.addColorStop(1, 'rgba(255, 165, 110, 0)');
+    g!.fillStyle = zigGlow;
+    g!.fillRect(w * 0.27, horizonY, w * 0.44, streetH);
+
     // hot horizon edge (pulses with Jukebox bass)
     g!.shadowColor = 'rgba(255, 61, 240, 0.9)';
     g!.shadowBlur = 8 + bass * 10;
@@ -1879,15 +2402,25 @@ function mountScene(canvas: HTMLCanvasElement, ctx?: AppContext): () => void {
 
   // ------------------------------------------------------------------- loop
 
+  function drawDepthMist(yFrac: number, alpha: number): void {
+    const y0 = horizonY * yFrac;
+    const mist = g!.createLinearGradient(0, y0, 0, horizonY);
+    if (ultraCity) {
+      mist.addColorStop(0, 'rgba(54, 10, 82, 0)');
+      mist.addColorStop(1, `rgba(104, 22, 102, ${alpha.toFixed(3)})`);
+    } else {
+      mist.addColorStop(0, 'rgba(10, 18, 42, 0)');
+      mist.addColorStop(1, `rgba(18, 32, 66, ${alpha.toFixed(3)})`);
+    }
+    g!.fillStyle = mist;
+    g!.fillRect(0, y0, w, horizonY - y0);
+  }
+
   function frame(ts: number): void {
     if (!running) return;
     const dt = last ? Math.min(0.05, (ts - last) / 1000) : 0.016;
     last = ts;
     t += dt;
-
-    // ULTRA: the pre-rendered skyline silhouettes shift into magenta/violet.
-    // Only the building canvases are filtered; signs/windows stay native neon.
-    const layerFilter = ultraCity ? 'hue-rotate(155deg) saturate(1.7) brightness(1.15)' : 'none';
 
     drawSky();
     // off-world ships ride the upper sky band; drawn here so every skyline layer
@@ -1895,23 +2428,22 @@ function mountScene(canvas: HTMLCanvasElement, ctx?: AppContext): () => void {
     drawAlienShips(dt);
     drawArcology();
     if (layers[0]) {
-      g!.filter = layerFilter;
       g!.drawImage(layers[0].canvas, 0, 0, w, horizonY);
-      g!.filter = 'none';
+      drawLayerExtras(layers[0]);
     }
-    drawFog(0.72, 0.05, 5, 0);
+    drawDepthMist(0.54, 0.28);
+    drawTraffic(0, dt);
+    drawFog(0.72, 0.055, 5, 0);
     if (layers[1]) {
-      g!.filter = layerFilter;
       g!.drawImage(layers[1].canvas, 0, 0, w, horizonY);
-      g!.filter = 'none';
       drawLayerExtras(layers[1]);
     }
+    drawDepthMist(0.66, 0.2);
+    drawTraffic(1, dt);
     drawSpinners(dt);
     drawSearchlight();
     if (layers[2]) {
-      g!.filter = layerFilter;
       g!.drawImage(layers[2].canvas, 0, 0, w, horizonY);
-      g!.filter = 'none';
       drawLayerExtras(layers[2]);
     }
     drawRockets(dt);
