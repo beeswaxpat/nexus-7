@@ -25,8 +25,7 @@ import type { AppContext } from '../../app-context';
 import type { AssetQuote } from '../../../shared/types';
 import { el, mount } from '../../core/dom';
 import { findCenterQuote } from '../../core/center';
-import { formatPrice } from '../../core/format';
-import { reactiveBass, reactiveHigh } from '../../core/audio-bus';
+import { reactiveBass } from '../../core/audio-bus';
 
 // ----------------------------------------------------------------- scene types
 
@@ -367,8 +366,6 @@ function mountScene(canvas: HTMLCanvasElement, ctx?: AppContext): () => void {
   let dumpActive = false;
   /** Featured asset 24h % change; a falling market brews the lightning storm. */
   let centerChange = 0;
-  let centerSym = 'BTC';
-  let centerPriceText = '$...';
   const introAt = rand(6, 10); // guaranteed early sighting, once per session
   let introDone = false;
   let nextMoonAt = Infinity;
@@ -381,10 +378,6 @@ function mountScene(canvas: HTMLCanvasElement, ctx?: AppContext): () => void {
     const center = findCenterQuote(lastCrypto, lastStocks);
     const cch = center?.change24h;
     centerChange = typeof cch === 'number' && Number.isFinite(cch) ? cch : 0;
-    if (center?.symbol) centerSym = center.symbol.toUpperCase();
-    if (center?.price != null && Number.isFinite(center.price)) {
-      centerPriceText = formatPrice(center.price);
-    }
     const watch: Array<AssetQuote | null> = [center];
     if (Array.isArray(lastStocks)) {
       watch.push(
@@ -941,89 +934,6 @@ function mountScene(canvas: HTMLCanvasElement, ctx?: AppContext): () => void {
     }
     g!.fillStyle = haze;
     g!.fillRect(ax - baseW * 0.55, hazeTop, baseW * 1.1, horizonY - hazeTop);
-
-    g!.restore();
-  }
-
-  /**
-   * Live holographic neon billboard projected above the foreground skyline,
-   * displaying the live featured asset symbol, price and 24h change with scanline
-   * shimmer and audio-reactive glow.
-   */
-  function drawHoloBillboard(): void {
-    if (w < 190 || h < 140) return;
-    const bass = reducedMotion ? 0 : reactiveBass();
-    const high = reducedMotion ? 0 : reactiveHigh();
-    const chgColor = centerChange >= 0 ? '#22ffaa' : '#ff3b6b';
-    const chgText = `${centerChange >= 0 ? '+' : ''}${centerChange.toFixed(2)}%`;
-
-    g!.save();
-    g!.font = '12px "Share Tech Mono", monospace';
-    const priceW = g!.measureText(centerPriceText).width;
-    g!.font = '10px "Share Tech Mono", monospace';
-    const chgW = g!.measureText(chgText).width;
-
-    const bx = Math.round(w * 0.06);
-    const sunClearMax = Math.max(118, Math.round(w * 0.76 - Math.max(16, Math.min(w, h) * 0.095) * 1.15 - bx));
-    const needed = Math.ceil(priceW + chgW + 24);
-    const bw = Math.min(sunClearMax, Math.max(126, needed));
-    const bh = 38;
-    const by = Math.round(horizonY * 0.27);
-    const jitter = !reducedMotion && Math.sin(t * 29) * Math.sin(t * 1.7) > 0.96 ? (Math.random() - 0.5) * 2.5 : 0;
-    const x = bx + jitter;
-    const y = by;
-
-    g!.globalCompositeOperation = 'lighter';
-
-    // Upward hologram emitter cone from rooftop below
-    const beam = g!.createLinearGradient(x + bw / 2, y + bh + 22, x + bw / 2, y + bh);
-    beam.addColorStop(0, withAlpha(accent, 0.22 + bass * 0.15));
-    beam.addColorStop(1, withAlpha(accent, 0.03));
-    g!.fillStyle = beam;
-    g!.beginPath();
-    g!.moveTo(x + bw * 0.44, y + bh + 24);
-    g!.lineTo(x + bw * 0.56, y + bh + 24);
-    g!.lineTo(x + bw, y + bh);
-    g!.lineTo(x, y + bh);
-    g!.closePath();
-    g!.fill();
-
-    // Translucent holo-glass screen + glowing corner frame
-    g!.globalCompositeOperation = 'source-over';
-    g!.fillStyle = `rgba(6, 10, 24, ${(0.68 + bass * 0.1).toFixed(2)})`;
-    g!.fillRect(x, y, bw, bh);
-
-    g!.globalCompositeOperation = 'lighter';
-    g!.strokeStyle = withAlpha(accent, 0.55 + bass * 0.3);
-    g!.lineWidth = 1;
-    g!.strokeRect(x + 0.5, y + 0.5, bw - 1, bh - 1);
-
-    // Subtle internal horizontal scanlines
-    g!.fillStyle = withAlpha(accent, 0.08 + high * 0.06);
-    for (let sy = y + 2; sy < y + bh - 2; sy += 4) {
-      g!.fillRect(x + 2, sy, bw - 4, 1);
-    }
-
-    // Live ticker readout clipped cleanly inside hologram frame
-    g!.globalCompositeOperation = 'source-over';
-    g!.beginPath();
-    g!.rect(x + 3, y + 2, bw - 6, bh - 4);
-    g!.clip();
-    g!.textBaseline = 'top';
-    g!.font = 'bold 9px "Orbitron", monospace';
-    g!.fillStyle = accent;
-    g!.fillText(`${centerSym} // LIVE`, x + 7, y + 5, bw - 14);
-
-    g!.font = '12px "Share Tech Mono", monospace';
-    g!.fillStyle = '#eef8ff';
-    const showChg = bw >= priceW + chgW + 18;
-    g!.fillText(centerPriceText, x + 7, y + 18, showChg ? bw - chgW - 18 : bw - 14);
-
-    if (showChg) {
-      g!.font = '10px "Share Tech Mono", monospace';
-      g!.fillStyle = chgColor;
-      g!.fillText(chgText, x + bw - chgW - 7, y + 20);
-    }
 
     g!.restore();
   }
@@ -2004,7 +1914,6 @@ function mountScene(canvas: HTMLCanvasElement, ctx?: AppContext): () => void {
       g!.filter = 'none';
       drawLayerExtras(layers[2]);
     }
-    drawHoloBillboard();
     drawRockets(dt);
     drawFireworks(dt);
     drawFog(0.93, 0.07, -3.4, w);
